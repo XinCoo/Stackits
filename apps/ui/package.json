@@ -1,0 +1,30 @@
+{
+  "name": "@stackits/ui",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Stackits editor shell (React app lands in S0-1.2; composition root lives here)",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -b",
+    "clean": "tsc -b --clean"
+  },
+  "dependencies": {
+    "@stackits/core": "workspace:*",
+    "@stackits/renderer": "workspace:*",
+    "@stackits/services": "workspace:*",
+    "@stackits/shared-types": "workspace:*"
+  }
+}

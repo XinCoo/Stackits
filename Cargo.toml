@@ -1,0 +1,53 @@
+[workspace]
+resolver = "2"
+members = ["crates/parser", "crates/geom", "crates/font", "crates/license"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.87"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+stackits-geom = { path = "crates/geom" }
+# Only the dependencies a sibling crate actually consumes live here. `stackits-font`,
+# `stackits-parser` and `stackits-license` are intentionally absent: nothing depends on them yet, and
+# cargo warns about every unused workspace dependency. They join this table as plain path
+# dependencies when the Tauri host starts using them in the IPC story.
+quick-xml = "0.42"
+# No serde yet: this story streams with quick-xml directly. Serialisation arrives with the
+# document-persistence story, at which point the dependency is added once, here.
+
+# Lint policy shared by every crate. Crates opt in with `[lints] workspace = true`.
+# Warnings here are CI-visible; only correctness-level lints are denied so that a new
+# pedantic suggestion in a future clippy release cannot turn the build red on its own.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+doc_markdown = "allow"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+cast_precision_loss = "allow"
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+# AFM advance tables legitimately assign the same width to many glyphs (`' '` and `'!'` are both
+# 278 units). Collapsing those arms into ranges would obscure the table against the AFM spec,
+# which is the reference a reviewer checks character by character.
+match_same_arms = "allow"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"

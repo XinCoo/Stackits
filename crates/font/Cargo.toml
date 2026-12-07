@@ -1,0 +1,14 @@
+[package]
+name = "stackits-font"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Font metrics queries for Stackits scientific figure text (offline, no system font enumeration)"
+
+[dependencies]
+stackits-geom = { workspace = true }
+
+[lints]
+workspace = true

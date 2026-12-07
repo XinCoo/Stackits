@@ -1,0 +1,12 @@
+node_modules
+dist
+build
+coverage
+target
+benchmarks/derived
+pnpm-lock.yaml
+*.tsbuildinfo
+
+# Generated review artefacts (scripts/bundle-story.mjs). Formatting them would rewrite the
+# embedded file contents that are the whole point of the document.
+docs/story-*-files.md

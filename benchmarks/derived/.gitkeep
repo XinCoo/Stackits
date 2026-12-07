@@ -1,0 +1,2 @@
+# Keeps the directory in git: every artefact inside it is ignored (see /.gitignore),
+# and `pnpm bench:gen` recreates them on demand.

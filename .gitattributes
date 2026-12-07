@@ -1,0 +1,43 @@
+# Normalise line endings repository-wide. Without `text=auto`, a Windows checkout
+# with core.autocrlf=true and a macOS/Linux checkout disagree on every line of every
+# file, and every diff becomes unreadable. `eol=lf` is authoritative: Prettier is
+# configured with endOfLine=lf and rustfmt emits LF, so the working tree matches the
+# index on all three platforms.
+* text=auto eol=lf
+
+# Binary payloads: never let Git attempt EOL conversion or text merge on these.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.pdf binary
+# Project files are a binary container by design (architecture rule 1: the document
+# model is the single source of truth; the file format is not a Konva serialisation
+# and is not meant to be hand-merged).
+*.stackits binary
+
+# Source and markup are always LF.
+*.svg text eol=lf
+*.rs text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.mjs text eol=lf
+*.cjs text eol=lf
+*.js text eol=lf
+*.json text eol=lf
+*.toml text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.md text eol=lf
+
+# Real benchmark samples (M1+, see benchmarks/files/README.md) are expected to be
+# large and are not reproducible from seed. When the first real sample lands, run
+# `git lfs install` and uncomment the following lines so the sample travels via LFS
+# instead of bloating history:
+# benchmarks/files/real/** filter=lfs diff=lfs merge=lfs -text

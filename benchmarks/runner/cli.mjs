@@ -1,0 +1,223 @@
+#!/usr/bin/env node
+/**
+ * Benchmark runner CLI.
+ *
+ * Usage:
+ *   node benchmarks/runner/cli.mjs gen      # write fixtures into benchmarks/derived
+ *   node benchmarks/runner/cli.mjs parse    # measure SVG parsing, record parse.json
+ *   node benchmarks/runner/cli.mjs render   # measure draw-call emission, record render.json
+ *   node benchmarks/runner/cli.mjs gate     # evaluate recorded results against budgets
+ *   node benchmarks/runner/cli.mjs all      # gen -> parse -> render -> gate
+ *
+ * Every subcommand exits non-zero on failure, so `pnpm bench:gate` is usable in CI as-is.
+ *
+ * The runner intentionally depends on nothing outside Node's standard library: it must run on a
+ * fresh clone before `pnpm install`, and it must not drag a licensed benchmark suite into a
+ * buyout-priced product (architecture rule 10).
+ *
+ * @module benchmarks/runner/cli
+ */
+
+import { mkdir } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { runSuite, writeReport } from "./harness.mjs";
+import { DEFAULT_NODE_COUNTS, FILE_NAMES } from "./shared.mjs";
+import { runGate } from "./suites/gate.mjs";
+import { generateFixtures } from "./suites/gen.mjs";
+import { describeParseSuites } from "./suites/parse.mjs";
+import { describeRenderSuites } from "./suites/render.mjs";
+
+const RUNNER_DIR = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = resolve(RUNNER_DIR, "..", "..");
+const DERIVED_DIR = join(REPO_ROOT, "benchmarks", "derived");
+
+/**
+ * @param {string} message
+ */
+function log(message) {
+  process.stdout.write(`[bench] ${message}\n`);
+}
+
+/**
+ * Parses `--nodes=1000,20000` and `--iterations=3` style flags.
+ *
+ * @param {readonly string[]} argv
+ * @returns {{ nodeCounts: readonly number[], iterations: number | undefined }}
+ */
+function parseFlags(argv) {
+  /** @type {readonly number[]} */
+  let nodeCounts = DEFAULT_NODE_COUNTS;
+  /** @type {number | undefined} */
+  let iterations;
+
+  for (const arg of argv) {
+    if (arg.startsWith("--nodes=")) {
+      const parts = arg.slice("--nodes=".length).split(",");
+      const parsed = parts.map((part) => Number.parseInt(part.trim(), 10));
+      // Every part must be a positive integer. Filtering bad parts out instead would silently
+      // benchmark fewer fixtures than the caller asked for: `pnpm` on Windows collapses
+      // `--nodes=1000,20000` into one token, and dropping the remainder turned a two-fixture run
+      // into a one-fixture run whose later `parse` failed on a missing file.
+      if (parsed.some((value) => !Number.isInteger(value) || value <= 0)) {
+        throw new RangeError(`--nodes must list positive integers, received "${arg}"`);
+      }
+      nodeCounts = parsed;
+    } else if (arg.startsWith("--iterations=")) {
+      const parsed = Number.parseInt(arg.slice("--iterations=".length), 10);
+      if (!Number.isInteger(parsed) || parsed < 1) {
+        throw new RangeError(`--iterations must be a positive integer, received "${arg}"`);
+      }
+      iterations = parsed;
+    } else {
+      throw new RangeError(`unknown flag "${arg}"`);
+    }
+  }
+
+  return { nodeCounts, iterations };
+}
+
+/**
+ * @param {readonly number[]} nodeCounts
+ * @returns {Promise<void>}
+ */
+async function commandGen(nodeCounts) {
+  await mkdir(DERIVED_DIR, { recursive: true });
+  const written = await generateFixtures({ derivedDir: DERIVED_DIR, nodeCounts, log });
+  await writeReport(
+    DERIVED_DIR,
+    "gen",
+    written.map((entry) => ({
+      name: "gen",
+      fixture: `fixture-${entry.nodes}.svg`,
+      iterations: 1,
+      unitCount: entry.nodes,
+      unitLabel: "elements",
+      latencyMs: { p50: 0, p95: 0, mean: 0, min: 0, max: 0 },
+      throughputPerSecond: 0,
+      recordedAt: new Date().toISOString(),
+    })),
+  );
+  log(`wrote ${written.length} fixture file(s) and ${FILE_NAMES.gen}`);
+}
+
+/**
+ * @param {"parse" | "render"} suiteName
+ * @param {{ nodeCounts: readonly number[], iterations: number | undefined }} flags
+ * @returns {Promise<void>}
+ */
+async function commandMeasure(suiteName, flags) {
+  const descriptors =
+    suiteName === "parse"
+      ? await describeParseSuites({
+          derivedDir: DERIVED_DIR,
+          nodeCounts: flags.nodeCounts,
+          iterations: flags.iterations ?? 3,
+        })
+      : describeRenderSuites({
+          nodeCounts: flags.nodeCounts,
+          iterations: flags.iterations ?? 5,
+        });
+
+  /** @type {import("./harness.mjs").SuiteResult[]} */
+  const results = [];
+  for (const descriptor of descriptors) {
+    const result = await runSuite(descriptor);
+    results.push(result);
+    log(
+      `${result.name} ${result.fixture}: p50=${result.latencyMs.p50}ms ` +
+        `p95=${result.latencyMs.p95}ms throughput=${result.throughputPerSecond}/${result.unitLabel}/s`,
+    );
+  }
+
+  const target = await writeReport(DERIVED_DIR, suiteName, results);
+  log(`recorded ${results.length} result(s) -> ${target}`);
+}
+
+/**
+ * Evaluates recorded results and prints one line per check.
+ *
+ * @returns {Promise<number>} Process exit code.
+ */
+async function commandGate() {
+  const { checks, skippedSuites, unbudgeted, failed, passed } = await runGate({
+    derivedDir: DERIVED_DIR,
+  });
+
+  for (const suite of skippedSuites) {
+    log(`skip suite ${suite}: no recorded result (run \`pnpm bench:${suite}\` first)`);
+  }
+  for (const entry of unbudgeted) {
+    log(`skip ${entry}: no budget defined for this fixture size`);
+  }
+  for (const check of checks) {
+    const verdict = check.passed ? "ok  " : "FAIL";
+    const suffix = check.note === undefined ? "" : ` (${check.note})`;
+    log(
+      `${verdict} ${check.suite}/${check.fixture} ${check.metric}=${check.actual} ` +
+        `budget=${check.budget}${suffix}`,
+    );
+  }
+
+  if (checks.length === 0) {
+    log("gate: no budgeted results recorded yet - nothing to enforce");
+    return 0;
+  }
+  log(`gate: ${passed} passed, ${failed} failed`);
+  return failed === 0 ? 0 : 1;
+}
+
+/**
+ * Entry point.
+ *
+ * @param {readonly string[]} argv `process.argv.slice(2)`.
+ * @returns {Promise<number>} Process exit code.
+ */
+export async function main(argv) {
+  const [command, ...rest] = argv;
+  const flags = parseFlags(rest);
+
+  switch (command) {
+    case "gen":
+      await commandGen(flags.nodeCounts);
+      return 0;
+    case "parse":
+      await commandMeasure("parse", flags);
+      return 0;
+    case "render":
+      await commandMeasure("render", flags);
+      return 0;
+    case "gate":
+      return commandGate();
+    case "all":
+      await commandGen(flags.nodeCounts);
+      await commandMeasure("parse", flags);
+      await commandMeasure("render", flags);
+      return commandGate();
+    case undefined:
+      log(
+        "usage: node benchmarks/runner/cli.mjs <gen|parse|render|gate|all> [--nodes=...] [--iterations=...]",
+      );
+      return 1;
+    default:
+      log(`unknown command "${command}"`);
+      return 1;
+  }
+}
+
+const isDirectRun =
+  process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectRun) {
+  main(process.argv.slice(2))
+    .then((code) => {
+      process.exitCode = code;
+    })
+    .catch((error) => {
+      process.stderr.write(
+        `[bench] failed: ${error instanceof Error ? error.message : String(error)}\n`,
+      );
+      process.exitCode = 1;
+    });
+}

@@ -1,0 +1,13 @@
+[package]
+name = "stackits-geom"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Affine geometry, bounding boxes, and reversible path simplification for Stackits"
+
+[dependencies]
+
+[lints]
+workspace = true

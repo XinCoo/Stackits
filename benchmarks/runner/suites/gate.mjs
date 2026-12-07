@@ -1,0 +1,161 @@
+/**
+ * `bench:gate` — turns recorded benchmark results into pass/fail.
+ *
+ * The gate is deliberately separate from the suites: a suite records what happened, the gate
+ * decides whether that is acceptable. Keeping them apart means a slow machine can re-record
+ * (`pnpm bench:gen`) without silently loosening the budget for everyone.
+ *
+ * Budgets are p95 latency per fixture size rather than absolute totals, because the product
+ * promise is interactive responsiveness ("200 000 nodes must stay editable"), not aggregate
+ * throughput.
+ *
+ * @module benchmarks/runner/suites/gate
+ */
+
+import { readReport } from "../harness.mjs";
+
+/**
+ * @typedef {{ p50: number, p95: number, mean: number, min: number, max: number }} LatencyStats
+ * @typedef {{
+ *   name: string, fixture: string, iterations: number, unitCount: number, unitLabel: string,
+ *   latencyMs: LatencyStats, throughputPerSecond: number, recordedAt: string,
+ * }} SuiteResult
+ * @typedef {{ suite: string, fixture: string, metric: string, actual: number, budget: number, passed: boolean, note?: string }} GateCheck
+ */
+
+/**
+ * Budget table: `suite -> fixture -> metric -> ceiling`.
+ *
+ * Numbers are ceilings with headroom for CI noise; they are not targets. A regression that pushes
+ * past them is a real signal, and a pass does not mean the code is fast — only that it has not
+ * become decisively slower.
+ *
+ * @type {Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, number>>>>>>}
+ */
+export const BUDGETS = Object.freeze({
+  parse: Object.freeze({
+    "fixture-1000.svg": Object.freeze({ "latencyMs.p95": 25 }),
+    "fixture-20000.svg": Object.freeze({ "latencyMs.p95": 250 }),
+    "fixture-200000.svg": Object.freeze({ "latencyMs.p95": 2500 }),
+  }),
+  render: Object.freeze({
+    "fixture-1000.svg": Object.freeze({ "latencyMs.p95": 10 }),
+    "fixture-20000.svg": Object.freeze({ "latencyMs.p95": 120 }),
+    "fixture-200000.svg": Object.freeze({ "latencyMs.p95": 1200 }),
+  }),
+});
+
+/**
+ * Reads a dot-path metric such as `latencyMs.p95` from a suite result.
+ *
+ * @param {SuiteResult} result
+ * @param {string} metric
+ * @returns {number | null} Null when the metric does not exist (treated as a configuration error).
+ */
+export function readMetric(result, metric) {
+  const parts = metric.split(".");
+  /** @type {unknown} */
+  let cursor = result;
+  for (const part of parts) {
+    if (typeof cursor !== "object" || cursor === null || !(part in cursor)) {
+      return null;
+    }
+    cursor = /** @type {Record<string, unknown>} */ (cursor)[part];
+  }
+  return typeof cursor === "number" ? cursor : null;
+}
+
+/**
+ * Evaluates one recorded suite result against the budget table.
+ *
+ * Returns `null` when there is no budget for this suite/fixture pair. That is a skip, not a
+ * failure: fixtures are selectable (`--nodes=...`), so running the benchmark on an ad-hoc size is
+ * legitimate and must not red the gate. It is *not* silent - the caller reports each skip.
+ *
+ * A suite that *has* a budget table but whose metric is missing from the recorded file is a genuine
+ * failure: it means the result file was hand-edited or truncated.
+ *
+ * @param {SuiteResult} result
+ * @returns {GateCheck[] | null} Null when this suite/fixture pair is unbudgeted.
+ */
+export function evaluateResult(result) {
+  const fixtureBudgets = BUDGETS[result.name]?.[result.fixture];
+  if (fixtureBudgets === undefined) {
+    return null;
+  }
+  /** @type {GateCheck[]} */
+  const checks = [];
+  for (const [metric, budget] of Object.entries(fixtureBudgets)) {
+    const actual = readMetric(result, metric);
+    if (actual === null) {
+      checks.push({
+        suite: result.name,
+        fixture: result.fixture,
+        metric,
+        actual: 0,
+        budget,
+        passed: false,
+        note: `metric "${metric}" is missing from the recorded result`,
+      });
+      continue;
+    }
+    checks.push({
+      suite: result.name,
+      fixture: result.fixture,
+      metric,
+      actual,
+      budget,
+      passed: actual <= budget,
+    });
+  }
+  return checks;
+}
+
+/**
+ * Evaluates every recorded suite in `derivedDir`.
+ *
+ * Two kinds of absence are reported separately, and neither is a failure:
+ *
+ * - the suite never ran (whole file missing) -> `skippedSuites`
+ * - the suite ran but this fixture has no budget -> `unbudgeted`, since `--nodes=` makes ad-hoc
+ *   sizes a normal thing to measure
+ *
+ * A gate that reds on "nothing measured yet" trains people to ignore it, which is worse than a
+ * gate that says exactly what it did not check.
+ *
+ * @param {{ derivedDir: string, suites?: readonly string[] }} options
+ * @returns {Promise<{
+ *   checks: GateCheck[],
+ *   skippedSuites: string[],
+ *   unbudgeted: string[],
+ *   failed: number,
+ *   passed: number,
+ * }>}
+ */
+export async function runGate({ derivedDir, suites = ["parse", "render"] }) {
+  /** @type {GateCheck[]} */
+  const checks = [];
+  /** @type {string[]} */
+  const skippedSuites = [];
+  /** @type {string[]} */
+  const unbudgeted = [];
+
+  for (const suite of suites) {
+    const report = await readReport(derivedDir, suite);
+    if (report === null || report.results.length === 0) {
+      skippedSuites.push(suite);
+      continue;
+    }
+    for (const result of report.results) {
+      const evaluated = evaluateResult(result);
+      if (evaluated === null) {
+        unbudgeted.push(`${result.name}/${result.fixture}`);
+        continue;
+      }
+      checks.push(...evaluated);
+    }
+  }
+
+  const failed = checks.filter((check) => !check.passed).length;
+  return { checks, skippedSuites, unbudgeted, failed, passed: checks.length - failed };
+}

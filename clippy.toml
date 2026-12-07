@@ -1,0 +1,6 @@
+# Clippy thresholds (msrv lives in Cargo.toml [workspace.package], not here).
+cognitive-complexity-threshold = 20
+too-many-arguments-threshold = 6
+type-complexity-threshold = 250
+single-char-binding-names-threshold = 4
+doc-valid-idents = ["Stackits", "Mat2D", "SVG", "IPC", "Zustand", "Konva", "KaTeX", "Tauri", ".."]

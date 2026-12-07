@@ -1,0 +1,11 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/shared-types" },
+    { "path": "./packages/core" },
+    { "path": "./packages/renderer" },
+    { "path": "./packages/services" },
+    { "path": "./apps/ui" },
+    { "path": "./apps/desktop" }
+  ]
+}

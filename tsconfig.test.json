@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    // Type-check-only project for the test suites.
+    //
+    // Tests deliberately live outside each package's `tsconfig.json` include list: `tsc -b` must
+    // never emit test code into `dist/`, and a package's declaration output must not reference it.
+    // The consequence is that the package project cannot type-check tests, so this file exists to
+    // do exactly that — with `noEmit`, and with workspace specifiers resolved to `src` so
+    // `pnpm typecheck` works on a fresh clone before anything has been built.
+    "noEmit": true,
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false,
+    "incremental": false,
+    "types": ["node"],
+    "baseUrl": ".",
+    "paths": {
+      "@stackits/shared-types": ["./packages/shared-types/src/index.ts"],
+      "@stackits/core": ["./packages/core/src/index.ts"],
+      "@stackits/renderer": ["./packages/renderer/src/index.ts"],
+      "@stackits/services": ["./packages/services/src/index.ts"],
+      "@stackits/ui": ["./apps/ui/src/index.ts"],
+      "@stackits/desktop": ["./apps/desktop/src/index.ts"]
+    }
+  },
+  "include": ["packages/*/test/**/*.ts", "apps/*/test/**/*.ts", "vitest.config.ts"]
+}

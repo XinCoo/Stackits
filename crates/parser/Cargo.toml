@@ -1,0 +1,17 @@
+[package]
+name = "stackits-parser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Streaming SVG parser and security policy for Stackits (quick-xml, non-blocking)"
+
+[dependencies]
+stackits-geom = { workspace = true }
+quick-xml = { workspace = true }
+# serde/serde_json are deliberately absent: this story streams with quick-xml and emits
+# `Vec<(String, String)>` frames. They come back with document persistence.
+
+[lints]
+workspace = true

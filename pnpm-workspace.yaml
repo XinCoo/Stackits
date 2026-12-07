@@ -1,0 +1,6 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# Rust crates are managed by Cargo (see root Cargo.toml), not pnpm.
+# benchmarks/ is plain Node scripts run from the repo root; it is not a workspace package.
