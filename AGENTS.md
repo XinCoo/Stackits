@@ -80,7 +80,7 @@ E. CLI参数解析：--key=value 与 --key value 都支持；未知参数、缺�
 | S0-7.1      | B1–B5 可复现基准集（生成器 + 节点统计 + manifest）                      | `5c5fa0c` |
 | S0-7.1-docs | `docs/dev-setup.md` 与 cargo 网络策略                                   | `44403fd` |
 | S0-1.2      | shared-types 骨架：document/matrix/renderer/commands + 别名桥（ADR 0004） | `7a897c8` |
-| S0-2.1      | Tauri 2 壳：第五个 workspace 成员、菜单/对话框/最近文件/窗口状态         | `b3ce3fa` |
+| S0-2.1      | Tauri 2 壳：第五个 workspace 成员、菜单/对话框/最近文件/窗口状态         | `7cde25e` |
 
 ### 3.2 规则落点（改代码前先看这里）
 
