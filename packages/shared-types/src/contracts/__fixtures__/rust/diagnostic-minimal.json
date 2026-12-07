@@ -1,0 +1,5 @@
+{
+  "level": "info",
+  "code": "PARSE_TOO_LARGE",
+  "message": "node budget reached"
+}

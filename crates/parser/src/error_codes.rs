@@ -1,0 +1,24 @@
+//! Canonical error codes shared by TypeScript and Rust (S0-1.3).
+//!
+//! This is the Rust half of the mirror whose TypeScript half lives in
+//! `packages/shared-types/src/contracts/error-codes.ts`. The parity test
+//! `packages/shared-types/test/error-codes-parity.test.ts` parses this file as text and asserts
+//! a one-to-one match, so a code added (or deleted) on one side alone fails CI.
+//!
+//! Each constant is `pub const NAME: &str = "NAME"` — keys and wire values are identical, so no
+//! translation table is needed on either side of IPC.
+
+/// The XML document is not well-formed.
+pub const PARSE_INVALID_XML: &str = "PARSE_INVALID_XML";
+/// A `<use>` chain contains a cycle.
+pub const PARSE_USE_CYCLE: &str = "PARSE_USE_CYCLE";
+/// The parsed node count exceeds `ParseOptions::max_nodes`.
+pub const PARSE_TOO_LARGE: &str = "PARSE_TOO_LARGE";
+/// A stored document failed a structural integrity check.
+pub const PROJECT_INTEGRITY: &str = "PROJECT_INTEGRITY";
+/// A stored document is not decodable at all.
+pub const PROJECT_CORRUPT: &str = "PROJECT_CORRUPT";
+/// An IPC request carried an invalid argument.
+pub const IPC_INVALID_ARG: &str = "IPC_INVALID_ARG";
+/// A licence operation was requested before the licensing story is implemented.
+pub const LICENSE_NOT_IMPLEMENTED: &str = "LICENSE_NOT_IMPLEMENTED";

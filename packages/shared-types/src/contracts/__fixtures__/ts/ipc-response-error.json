@@ -1,0 +1,10 @@
+{
+  "ok": false,
+  "error": {
+    "code": "PARSE_INVALID_XML",
+    "message": "unclosed tag",
+    "detail": {
+      "line": 3
+    }
+  }
+}

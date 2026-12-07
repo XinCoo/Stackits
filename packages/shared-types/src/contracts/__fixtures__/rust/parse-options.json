@@ -1,0 +1,5 @@
+{
+  "stripExternal": true,
+  "stripScripts": false,
+  "maxNodes": 200000
+}

@@ -9,10 +9,14 @@
 //! while the stream is still open, so a hostile file is rejected before any node reaches the
 //! document model. Every rejection is a structured [`Violation`], not a string, so the UI can
 //! explain precisely what was refused.
-//!
 //! Scope of this story: element/attribute streaming, viewBox extraction, and the policy gate. Path
 //! data parsing and node materialisation land with the import story.
+//!
+//! S0-1.3 adds the cross-language contract layer: [`contracts`] holds the serde mirrors of the
+//! TypeScript zod schemas, and [`error_codes`] holds the canonical error codes shared with TS.
 
+pub mod contracts;
+pub mod error_codes;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 use stackits_geom::Rect;

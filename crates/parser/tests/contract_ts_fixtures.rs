@@ -1,0 +1,162 @@
+//! Read the TypeScript-authored contract fixtures (S0-1.3).
+//!
+//! `packages/shared-types/test/contracts.test.ts` writes committed JSON samples that were first
+//! validated by the zod schemas. This test deserializes each one into the corresponding serde
+//! mirror. Because every mirror uses `deny_unknown_fields`, a renamed or removed Rust field fails
+//! here: serde reports the unexpected/missing key instead of silently dropping it.
+//!
+//! Failures are test failures, not panics with a stack trace to decode: each `expect` message names
+//! the fixture file and the serde error, which is enough to find the diverging field immediately.
+// `panic!` is the assertion mechanism here: a fixture that fails to deserialize makes the test
+// fail with the fixture name and the serde error, which is the report a developer needs.
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use stackits_parser::contracts::{
+    AppError, Diagnostic, FixturePayload, FlatAst, FlatNode, IpcRequest, IpcResponse, ParseOptions,
+    ParseStats, SecurityReport, StrippedItem,
+};
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .canonicalize()
+        .expect("repository root must resolve")
+}
+
+fn fixture_dir() -> PathBuf {
+    repo_root()
+        .join("packages")
+        .join("shared-types")
+        .join("src")
+        .join("contracts")
+        .join("__fixtures__")
+        .join("ts")
+}
+
+fn load(name: &str) -> serde_json::Value {
+    let path = fixture_dir().join(format!("{name}.json"));
+    let text =
+        fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    serde_json::from_str(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+fn deserialize<T: serde::de::DeserializeOwned>(name: &str) -> T {
+    let value = load(name);
+    serde_json::from_value(value).unwrap_or_else(|error| panic!("{name}.json: {error}"))
+}
+
+#[test]
+fn parse_options_roundtrip() {
+    let full: ParseOptions = deserialize("parse-options");
+    assert!(full.strip_external);
+    assert!(!full.strip_scripts);
+    assert_eq!(full.max_nodes, Some(200_000));
+
+    let minimal: ParseOptions = deserialize("parse-options-minimal");
+    assert!(!minimal.strip_external);
+    assert!(!minimal.strip_scripts);
+    assert_eq!(minimal.max_nodes, None);
+}
+
+#[test]
+fn parse_stats_roundtrip() {
+    let stats: ParseStats = deserialize("parse-stats");
+    assert_eq!(stats.node_count, 42);
+    assert_eq!(stats.max_depth, 7);
+    assert!((stats.duration_ms - 12.5).abs() < f64::EPSILON);
+}
+
+#[test]
+fn diagnostics_roundtrip() {
+    let full: Diagnostic = deserialize("diagnostic");
+    assert_eq!(
+        full.level,
+        stackits_parser::contracts::DiagnosticLevel::Warn
+    );
+    assert_eq!(full.code, "PARSE_USE_CYCLE");
+    assert_eq!(full.node_id, Some(17));
+    assert_eq!(full.line, Some(23));
+
+    let minimal: Diagnostic = deserialize("diagnostic-minimal");
+    assert_eq!(minimal.node_id, None);
+    assert_eq!(minimal.line, None);
+}
+
+#[test]
+fn security_contracts_roundtrip() {
+    let stripped: StrippedItem = deserialize("stripped-item");
+    assert_eq!(stripped.node_id, Some(3));
+    assert_eq!(stripped.what, "foreignObject");
+
+    let report: SecurityReport = deserialize("security-report");
+    assert_eq!(report.stripped.len(), 1);
+    assert_eq!(report.warnings, vec!["external reference removed"]);
+}
+
+#[test]
+fn flat_nodes_roundtrip() {
+    let node: FlatNode = deserialize("flat-node");
+    assert_eq!(node.id, 1);
+    assert_eq!(node.parent, -1);
+    assert_eq!(node.text, None);
+    assert_eq!(
+        node.attrs,
+        vec![("viewBox".to_owned(), "0 0 100 50".to_owned())]
+    );
+
+    let text: FlatNode = deserialize("flat-node-with-text");
+    assert_eq!(text.text, Some("Fig. 1".to_owned()));
+}
+
+#[test]
+fn flat_ast_roundtrip() {
+    let ast: FlatAst = deserialize("flat-ast");
+    assert_eq!(ast.nodes.len(), 2);
+    assert_eq!(ast.root_ids, vec![1]);
+    assert_eq!(ast.diagnostics.len(), 1);
+    assert_eq!(ast.security.stripped.len(), 1);
+}
+
+#[test]
+fn app_errors_roundtrip() {
+    let full: AppError = deserialize("app-error");
+    assert_eq!(full.code, "IPC_INVALID_ARG");
+    assert!(full.detail.is_some());
+
+    let minimal: AppError = deserialize("app-error-minimal");
+    assert_eq!(minimal.code, "LICENSE_NOT_IMPLEMENTED");
+    assert_eq!(minimal.detail, None);
+}
+
+#[test]
+fn ipc_envelopes_roundtrip() {
+    let request: IpcRequest<FixturePayload> = deserialize("ipc-request");
+    assert_eq!(request.encoding, stackits_parser::contracts::Encoding::Json);
+    assert_eq!(
+        request.transfer_mode,
+        Some(stackits_parser::contracts::TransferMode::Inline)
+    );
+    assert_eq!(request.payload.value, 7);
+
+    let ok: IpcResponse<FixturePayload> = deserialize("ipc-response-ok");
+    match ok {
+        IpcResponse::Success(success) => {
+            assert!(success.ok);
+            assert_eq!(success.data.value, 7);
+        },
+        IpcResponse::Failure(_) => panic!("ipc-response-ok.json must use the success branch"),
+    }
+
+    let error: IpcResponse<FixturePayload> = deserialize("ipc-response-error");
+    match error {
+        IpcResponse::Failure(failure) => {
+            assert!(!failure.ok);
+            assert_eq!(failure.error.code, "PARSE_INVALID_XML");
+        },
+        IpcResponse::Success(_) => panic!("ipc-response-error.json must use the failure branch"),
+    }
+}

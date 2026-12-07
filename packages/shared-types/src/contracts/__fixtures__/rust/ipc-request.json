@@ -1,0 +1,7 @@
+{
+  "encoding": "json",
+  "transferMode": "inline",
+  "payload": {
+    "value": 7
+  }
+}

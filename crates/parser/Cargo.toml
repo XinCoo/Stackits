@@ -10,8 +10,8 @@ description = "Streaming SVG parser and security policy for Stackits (quick-xml,
 [dependencies]
 stackits-geom = { workspace = true }
 quick-xml = { workspace = true }
-# serde/serde_json are deliberately absent: this story streams with quick-xml and emits
-# `Vec<(String, String)>` frames. They come back with document persistence.
-
+# S0-1.3: serde derives mirror the TypeScript zod contracts; serde_json drives fixture tests.
+serde = { workspace = true }
+serde_json = { workspace = true }
 [lints]
 workspace = true

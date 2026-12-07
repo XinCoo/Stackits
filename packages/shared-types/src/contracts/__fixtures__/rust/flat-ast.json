@@ -1,0 +1,41 @@
+{
+  "nodes": [
+    {
+      "id": 1,
+      "parent": -1,
+      "kind": "svg",
+      "attrs": [["viewBox", "0 0 100 50"]],
+      "children": [2],
+      "text": null
+    },
+    {
+      "id": 2,
+      "parent": 1,
+      "kind": "rect",
+      "attrs": [
+        ["x", "1"],
+        ["width", "4"]
+      ],
+      "children": [],
+      "text": null
+    }
+  ],
+  "rootIds": [1],
+  "diagnostics": [
+    {
+      "level": "warn",
+      "code": "PARSE_USE_CYCLE",
+      "message": "use chain contains a cycle",
+      "nodeId": 2
+    }
+  ],
+  "security": {
+    "stripped": [
+      {
+        "what": "script",
+        "reason": "scripts are never allowed"
+      }
+    ],
+    "warnings": []
+  }
+}

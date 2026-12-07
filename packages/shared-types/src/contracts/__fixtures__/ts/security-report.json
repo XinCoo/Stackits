@@ -1,0 +1,12 @@
+{
+  "stripped": [
+    {
+      "nodeId": 3,
+      "what": "script",
+      "reason": "scripts are never allowed"
+    }
+  ],
+  "warnings": [
+    "external reference removed"
+  ]
+}

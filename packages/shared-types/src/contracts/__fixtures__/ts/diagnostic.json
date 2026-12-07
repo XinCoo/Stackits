@@ -1,0 +1,7 @@
+{
+  "level": "warn",
+  "code": "PARSE_USE_CYCLE",
+  "message": "use chain contains a cycle",
+  "nodeId": 17,
+  "line": 23
+}

@@ -1,0 +1,7 @@
+{
+  "code": "IPC_INVALID_ARG",
+  "message": "payload is empty",
+  "detail": {
+    "field": "payload"
+  }
+}
