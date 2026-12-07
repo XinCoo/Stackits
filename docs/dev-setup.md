@@ -1,0 +1,175 @@
+# Developer setup
+
+Everything Stackits needs to build, test, and benchmark locally. The goal is that a fresh clone
+reaches a green `pnpm verify` plus `cargo test --workspace` without a conversation with whoever set
+the repo up — including when that "whoever" is an AI agent reading this file.
+
+- [1. Prerequisites](#1-prerequisites)
+- [2. First run](#2-first-run)
+- [3. Cargo and the network](#3-cargo-and-the-network)
+- [4. Gates, and what each one catches](#4-gates-and-what-each-one-catches)
+- [5. Benchmark corpus](#5-benchmark-corpus)
+- [6. Large files and Git LFS](#6-large-files-and-git-lfs)
+- [7. Browser-dependent checks](#7-browser-dependent-checks)
+- [8. Troubleshooting](#8-troubleshooting)
+
+## 1. Prerequisites
+
+| Tool    | Version                | Notes                                                             |
+| ------- | ---------------------- | ----------------------------------------------------------------- |
+| Node.js | `>=22 <25`             | Enforced by `engines` in the root `package.json`                  |
+| pnpm    | `12.26.0`              | Pinned by `packageManager`; run `corepack enable` once            |
+| Rust    | `>=1.87` (MSVC on Win) | `rust-version` in the root `Cargo.toml`; `rustfmt` + `clippy`     |
+| Git     | any recent             | `core.autocrlf` is neutralised by `.gitattributes` (see below)    |
+| Git LFS | optional               | Only needed once real (non-reproducible) benchmark samples arrive |
+
+Rust is a hard requirement even for front-end-only work: `pnpm verify` does not run cargo, but
+`crates/*` is a workspace member and any `cargo build --workspace` (including CI's) compiles it.
+
+### Line endings
+
+`.gitattributes` sets `* text=auto eol=lf`, and Prettier is configured with `endOfLine: "lf"`.
+A Windows checkout therefore keeps LF in the working tree, and does **not** need
+`core.autocrlf=input`. Do not add a `.gitattributes` line that reintroduces CRLF for a text type:
+`pnpm format:check` will start failing on files nobody edited.
+
+## 2. First run
+
+```bash
+corepack enable                 # once per machine; provides the pinned pnpm
+pnpm install                    # installs the workspace, links @stackits/* packages
+pnpm -r build                   # tsc -b across project references
+pnpm verify                     # lint + format:check + depcheck:arch + build + test
+
+cargo build --workspace         # the four library crates
+cargo test --workspace
+```
+
+`pnpm bench:gen` additionally writes the B1–B5 benchmark corpus; it is not needed for a normal
+build (see [section 5](#5-benchmark-corpus)).
+
+## 3. Cargo and the network
+
+This is the one area where local configurations legitimately differ between machines, so the
+policy is explicit: **environment-specific network settings never go into the repository.**
+
+### What the repository contains
+
+`/.cargo/config.toml` holds machine-independent settings only — currently `[net] retry = 3`. It
+deliberately contains no `[http] proxy`, no `[net] offline`, and no `NO_PROXY`. A committed
+`proxy = ""` would silently disable a corporate proxy for every clone; committed proxy settings are
+how a repository breaks networking on machines its authors never see.
+
+### What your machine may need
+
+If `cargo build` fails while fetching the registry with a connection or certificate error, and your
+machine routes traffic through a local proxy that is not running, fix it **outside** the repo, in
+either of these ways:
+
+```toml
+# ~/.cargo/config.toml  (user level — applies to all of your projects)
+
+# (a) bypass the proxy entirely
+[http]
+proxy = ""
+
+# (b) or point cargo at the proxy you actually use
+# [http]
+# proxy = "http://127.0.0.1:1080"
+```
+
+```bash
+# ...or per shell, when the proxy is the problem only for this session
+export NO_PROXY='*'          # bash / zsh
+$env:NO_PROXY = "*"          # PowerShell
+```
+
+On Windows, `git` may hold its own proxy setting (`git config --global --get http.proxy`) that is
+unrelated to cargo and to the system proxy; check it before blaming the network.
+
+### What CI does
+
+CI sets environment variables in the job, not in a committed file, and does **not** set
+`NO_PROXY=*` — a runner behind a corporate proxy needs that proxy, and blanket-bypassing it would
+turn a working pipeline into a mysterious failure:
+
+```yaml
+env:
+  CARGO_NET_RETRY: 3
+  CARGO_TERM_COLOR: always
+```
+
+## 4. Gates, and what each one catches
+
+Run them individually while iterating; `pnpm verify` runs the TypeScript half in the order below.
+
+| Command                                  | Catches                                                                  |
+| ---------------------------------------- | ------------------------------------------------------------------------ |
+| `pnpm lint`                              | ESLint, including `no-explicit-any` and type-aware unsafe-`any` flow     |
+| `pnpm format:check`                      | Prettier drift (never fix by editing generated files — see below)        |
+| `pnpm depcheck:arch`                     | Architecture-rule violations from `.dependency-cruiser.cjs`              |
+| `pnpm -r build`                          | Type errors, and undeclared cross-package imports via project references |
+| `pnpm test`                              | Vitest suites (unit + contract fixtures + parity checks)                 |
+| `cargo fmt --all -- --check`             | Rust formatting                                                          |
+| `cargo clippy --workspace --all-targets` | Rust lints; warnings are errors in the workspace lint table              |
+| `cargo test --workspace`                 | Rust unit tests and the cross-language contract fixtures                 |
+
+Two gates have generated inputs, and both are ignored by Prettier on purpose:
+
+- `packages/shared-types/src/contracts/__fixtures__/` is rewritten by the test suite. Reformatting
+  it would be undone by the next `pnpm test`, so `.prettierignore` excludes it.
+- `docs/story-*-files.md` are generated review bundles (`pnpm bundle:story*`).
+
+## 5. Benchmark corpus
+
+`benchmarks/files/` holds the B1–B5 corpus. Every file is **synthetic and CC0-1.0**, generated from
+fixed seeds by `benchmarks/files/generate.mjs`; `manifest.json` records the node count, byte size,
+nesting depth, and SHA-256 of each.
+
+```bash
+pnpm bench:gen        # generate B1–B5, verify manifest.json, generate the runner fixtures
+pnpm bench:parse      # parse throughput against budgets
+pnpm bench:render     # draw-call emission against budgets
+pnpm bench:gate       # evaluate recorded results; non-zero exit on a budget breach
+```
+
+The SVGs themselves are **not** committed — they are reproducible from seed, and 100 MiB of
+regenerable markup would slow every clone for no review value. `manifest.json` _is_ committed: a
+change in generator output then shows up as a small, reviewable diff rather than a binary blob.
+
+## 6. Large files and Git LFS
+
+Rule of thumb: **no file above a few MiB is committed unless it cannot be regenerated.**
+
+- Generated benchmarks → reproduce with `pnpm bench:gen`; commit only `manifest.json`.
+- Real-world samples (a licensed Matplotlib figure, a real Inkscape export) → not yet present. When
+  one arrives, put it under `benchmarks/files/real/` (already git-ignored) and enable LFS _first_:
+  `git lfs install`, then uncomment the `benchmarks/files/real/**` stanza at the bottom of
+  `.gitattributes`, then `git add` the file. Turning LFS on after the file is in history requires a
+  history rewrite.
+- `docs/story-*-files.md` bundles are text and compress well; they are committed.
+
+## 7. Browser-dependent checks
+
+End-to-end tests (Playwright) and the browser smoke check for generated SVGs need a Chromium build.
+Playwright resolves its browsers from `PLAYWRIGHT_BROWSERS_PATH` (default:
+`%LOCALAPPDATA%\ms-playwright` on Windows, `~/Library/Caches/ms-playwright` on macOS,
+`~/.cache/ms-playwright` on Linux). The revision directory name must match the revision the
+installed Playwright expects — if a revision is missing, `npx playwright install chromium` fetches
+exactly that one. Copying a differently-numbered revision directory into place "works" only until
+the next upgrade; prefer the installer.
+
+Opening a 30–50 MiB benchmark SVG in a browser takes several seconds and can exceed a navigation
+timeout. That is the benchmark, not a parser failure — verify large-file correctness with the
+non-visual path (parse it, count nodes) and keep browser checks to the small files.
+
+## 8. Troubleshooting
+
+| Symptom                                                       | Cause and fix                                                                                                                                   |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cargo` cannot reach the registry, `git`/`npm` work           | Dead local or `git config` proxy. Fix in `~/.cargo/config.toml` or `NO_PROXY` — **not** in the repo. See [section 3](#3-cargo-and-the-network). |
+| Every file shows as modified after cloning                    | `core.autocrlf=true` with a checkout predating `.gitattributes`; re-checkout (`git rm --cached -r . && git reset --hard`).                      |
+| `pnpm format:check` fails on `__fixtures__` or a story bundle | Those paths are excluded in `.prettierignore`; if the exclusion was lost, `pnpm test` and the bundle script regenerate them anyway.             |
+| `depcheck:arch` says a package produced no modules            | The package's `src/index.ts` is missing or the build has not run. The checker fails rather than passing vacuously.                              |
+| `pnpm -r build` fails on an import that `pnpm test` accepts   | Vitest aliases resolve to `src/`, the build resolves through project references. The import is undeclared — add it to `package.json`.           |
+| Rust tests fail with `unknown field` on a contract fixture    | A field was renamed on one side of the TS/Rust contract. Regenerate fixtures only after deciding which side is correct.                         |

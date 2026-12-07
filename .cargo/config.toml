@@ -1,0 +1,12 @@
+# Project-level Cargo configuration (Story S0-1.1, reviewed 2026-12-07).
+#
+# This file is committed, so it may only contain settings that are correct on *every* machine.
+# It deliberately does NOT set `[http] proxy`, `[net] offline`, or `NO_PROXY`: a contributor (or a
+# CI runner) behind a corporate proxy needs cargo to *use* that proxy, and a committed
+# `proxy = ""` would silently disable their network access for every checkout. Environment
+# differences belong in `~/.cargo/config.toml` or the shell environment; see docs/dev-setup.md.
+#
+# `retry` is machine-independent: a transient registry timeout is worth retrying anywhere.
+
+[net]
+retry = 3
