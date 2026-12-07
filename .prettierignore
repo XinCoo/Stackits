@@ -17,3 +17,7 @@ packages/shared-types/src/contracts/__fixtures__
 
 # Generated S0-1.3 review artefact (scripts/bundle-story-s0-1-3.mjs).
 docs/story-S0-1.3-files.md
+
+# AGENTS.md 第一节是【P0总纲】原文，要求逐字保留；Prettier 会在【…】标题后插入空行、
+# 把列表重排，等于改写约束文本本身。这个文件由人工维护，不交给格式化工具。
+AGENTS.md

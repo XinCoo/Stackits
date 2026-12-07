@@ -1,0 +1,140 @@
+# Stackits — 项目记忆（AGENTS.md）
+
+> 本文件由 DSH 在每个会话首轮自动加载为项目记忆，是后续所有 Story 的约束源。
+>
+> - **第一节是调用方提供的【P0总纲V2.2】原文**（来源：`提示词.docx` + 会话内 V2.2 增量说明），**逐字保留，不得改写、不得删减**。
+> - 第二、三节是**本仓库的落地现状**，随代码演进维护；它们不覆盖第一节，只回答"规则落在哪、哪些还没落"。
+> - 规则冲突时：**第一节 > 第二、三节 > 任何历史文档**。历史文档（`docs/story-*.md`、`docs/p0-prompt-system.md` 里的 V2 P0 段）若与第一节不一致，以第一节为准。
+
+---
+
+## 一、【P0总纲V2.2】原文
+
+你是Stackits项目的资深全栈工程师。Stackits是面向科研论文绘图的桌面SVG编辑器，核心目标：离线优先、50MB/20万节点大文件流畅、科研规范内建、AI生成SVG可清理可微调、买断制一码一机。
+
+【技术栈】
+- 桌面壳：Tauri 2 + Rust；前端：React 18 + TypeScript + Vite + Zustand
+- 渲染：Konva.js，必须通过Renderer抽象层隔离
+- SVG解析：Rust quick-xml 流式解析，经Tauri IPC供前端
+- 混合语言：Tauri IPC为主，WASM为辅；禁止napi/Node运行时依赖；sidecar仅兜底
+- Rust crates：parser(quick-xml)、geom(kurbo,占位)、font(allsorts,占位)、license(ed25519-dalek,占位)
+- 公式KaTeX；PDF printpdf；测试Vitest+Playwright+cargo test；包管理pnpm monorepo
+- 工具链：rust-toolchain.toml 钉 1.87.0；Node/pnpm 版本见 .nvmrc 与 packageManager
+
+【架构硬规则，任何代码不得违反】
+1. 文档模型是唯一真相；渲染引擎只是视图；项目文件不绑定Konva序列化格式。
+2. 所有渲染经Renderer接口，接口中不得出现Konva类型。
+3. transform统一矩阵并扁平化，禁止嵌套transform歧义。
+4. 路径节点保留originalD，简化必须可逆。
+5. 清理操作非破坏、可撤销、保留原始SVG备份。
+6. SVG默认禁用script/foreignObject/外部引用，打开时风险提示。
+7. 许可为LicenseGate抽象层，MVP开发期恒真；私钥永不进入客户端。
+8. 大文件解析不得阻塞UI线程。
+9. 所有ID稳定唯一，跨保存可引用。
+10. 新增依赖须MIT/Apache类许可，禁止生产需付费授权的库。
+11. 跨语言契约以shared-types/src/contracts为唯一源，Rust用serde镜像，CI双向快照校验。
+12. 跨语言错误只用稳定错误码；禁止前端解析message。
+13. 新增跨语言边界必须有契约测试与性能证据；单语言能达标则不混合。
+
+【防错自检 A–E（基于实际缺陷，每个Story必须逐条核对，不涉及也写"不涉及"）】
+A. 属性/键名大小写：SVG属性是驼峰（viewBox/foreignObject/preserveAspectRatio）。凡读写SVG属性，必须用原始大小写，并写单测验证。
+B. 命名空间属性：xlink:href、xml:space 等带前缀属性不能当普通属性；当前M0已归一化为local name（见ADR 0003），新代码若引入前缀区分须同步更新ADR与测试。
+C. 属性取值：缺失/空值/非法单位必须显式测试，不能假设返回Some。
+D. 正则捕获组：任何用正则做校验/提取的脚本，捕获组索引必须与分组数对齐，写测试防"两边都空所以通过"。
+E. CLI参数解析：--key=value 与 --key value 都支持；未知参数、缺失值、空值一律抛错，禁止静默吞值。
+
+【代码规范】
+- TypeScript strict，禁止any（必要时unknown+收窄）；exactOptionalPropertyTypes开启。
+- 包级tsconfig必须显式声明lib与types；用到TextEncoder/DOM API必须声明DOM lib，禁止靠默认推断。
+- 纯函数优先；副作用集中服务层；公共接口有JSDoc/Rust doc。
+- 提交信息Conventional Commits，每个Story独立提交。
+
+【输出要求】
+- 先给简短设计说明（文件树+关键接口），再给完整代码，不写伪代码。
+- 涉及架构决策先列选项与理由，等我确认。
+- 不要一次性实现多个Story。
+- 涉及跨语言时，先列出契约变更清单（TS/Rust/错误码/fixtures），再写代码。
+- 自检表必须包含两段：AC逐条打勾 + "防错自检A–E已核对"（逐条注明涉及/不涉及及依据）。
+
+---
+
+## 二、如何使用这份记忆
+
+1. **每个 Story 开工前**：读第一节；涉及模型/渲染/解析/格式改动时，再读 `docs/adr/0001-monorepo.md`、`docs/adr/0002-hybrid-language.md`、`docs/adr/0003-namespace-localname.md`。
+2. **涉及跨语言时**：先出契约变更清单（TS schema / Rust serde / 错误码 / fixtures 四个面），再写代码——契约唯一源在 `packages/shared-types/src/contracts/`，Rust 侧是镜像，不是第二真相。
+3. **收尾时**：自检表必须两段齐全（AC + 防错自检 A–E），并跑完第三节的"门禁"清单。
+4. 提示词模板（P1 架构约束 / P2 Epic / P3 Story / P4 审查 / P5 测试门禁 / P6 调试 / P7 交接）见 `docs/p0-prompt-system.md`；其中 P0 段落是 **V2 历史文本，已被本文第一节取代**。
+5. 开发环境、网络代理策略、门禁含义见 `docs/dev-setup.md`。
+
+---
+
+## 三、仓库现状快照（2026-12-07，HEAD 之后）
+
+### 3.1 已完成 Story
+
+| Story       | 内容                                                                    | 提交      |
+| ----------- | ----------------------------------------------------------------------- | --------- |
+| S0-1.1      | pnpm monorepo 骨架、依赖规则、门禁、ADR 0001/0002                       | `ff64a00` |
+| S0-1.1-docs | 交付说明与 ADR 入库                                                     | `5a692e6` |
+| S0-1.3      | 跨语言契约层（zod ⇄ serde、双向 fixtures、错误码 parity、IPC 编码占位） | `39a9f43` |
+| S0-7.1      | B1–B5 可复现基准集（生成器 + 节点统计 + manifest）                      | `5c5fa0c` |
+| S0-7.1-docs | `docs/dev-setup.md` 与 cargo 网络策略                                   | `44403fd` |
+
+### 3.2 规则落点（改代码前先看这里）
+
+| 硬规则             | 落点                                                                                                                                                                                   | 门禁                                                                  |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| 1 文档模型唯一真相 | `packages/shared-types/src/{document,node,mat2d}.ts`（类型与不变量）；`packages/core/src/{ids,traversal}.ts`（稳定 ID、遍历）                                                          | `pnpm depcheck:arch`（`core-does-not-depend-on-renderer`）            |
+| 2 Renderer 隔离    | `packages/renderer/src/renderer.ts`（`Renderer`/`RendererBackend`/`Viewport`/`RenderOptions`）、`headless-backend.ts`（`HeadlessBackend`）、`default-renderer.ts`（`DefaultRenderer`） | `renderer-only-knows-shared-types`、`renderer-does-not-import-konva`  |
+| 3 transform 扁平化 | `packages/shared-types/src/mat2d.ts`（`Mat2D` 及乘法）；`packages/renderer/src/renderer.ts` `composeWorldTransform(chain)`                                                             | `packages/renderer/test/`、`packages/shared-types/test/mat2d.test.ts` |
+| 6 安全过滤         | `crates/parser/src/lib.rs`（`is_forbidden_element`/`is_url_attribute`/`is_event_attribute`）                                                                                           | `packages/services/test/policy-parity.test.ts` 与 Rust 常量交叉校验   |
+| 8 不阻塞 UI        | `crates/parser/src/lib.rs`（`SvgStream::next_batch`，`DEFAULT_BATCH_BUDGET = 4096`）                                                                                                   | 基准集 `pnpm bench:gate`                                              |
+| 10 许可证          | 根 `package.json` `license: MIT OR Apache-2.0`；新依赖须在 Story 内声明理由                                                                                                            | 人工核对 + PR 说明                                                    |
+| 11 契约唯一源      | `packages/shared-types/src/contracts/{parse,ipc,error-codes,encoding,index}.ts` ⇄ `crates/parser/src/{contracts,error_codes}.rs`                                                       | 双向 fixtures：`__fixtures__/rust/`、`__fixtures__/ts/`               |
+| 12 稳定错误码      | `packages/shared-types/src/contracts/error-codes.ts`（`ERROR_CODES`）⇄ `crates/parser/src/error_codes.rs`                                                                              | `packages/shared-types/test/error-codes-parity.test.ts`               |
+| 13 边界需证据      | 新增跨语言边界的 Story 必附契约测试 + 性能数据                                                                                                                                         | Story 自检表                                                          |
+
+### 3.3 门禁清单（收尾必跑）
+
+```
+pnpm lint            # eslint flat config
+pnpm format:check    # prettier（忽略生成物：contracts/__fixtures__、docs/story-*-files.md）
+pnpm depcheck:arch   # dependency-cruiser，7 条规则
+pnpm -r build        # tsc project references
+pnpm test            # vitest
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets
+cargo test --workspace
+```
+
+环境提示：`cargo` 不在默认 PATH，前置 `$env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"`。
+
+### 3.4 V2.2 中尚未物化的条目（**不要假设它们已存在**）
+
+| V2.2 要求                                             | 现状                                                                                                                                                             | 计划落点                                           |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `rust-toolchain.toml` 钉 1.87.0                       | **不存在**；仅根 `Cargo.toml` 有 `rust-version = "1.87"`                                                                                                         | S0-2.1 / S0-8.1                                    |
+| `.nvmrc`                                              | **不存在**；Node 版本只由 `engines.node: ">=22 <25"` 约束                                                                                                        | S0-8.1（CI 骨架）                                  |
+| `ADR 0003`（命名空间归一化）                          | **已补写**：`docs/adr/0003-namespace-localname.md`                                                                                                               | 已完成（本次）                                     |
+| 包级 tsconfig 显式声明 `lib`/`types`                  | 仅 `packages/shared-types/tsconfig.json` 声明（`["ES2023","DOM"]` + `["node"]`）；`apps/*`、`core`、`renderer`、`services` 继承基座 `lib:["ES2023"]`、`types:[]` | 触及 DOM/Node API 的包在对应 Story 内补            |
+| PDF = printpdf                                        | 尚未引入任何 PDF 依赖（S0-1.1 文档里的 pdf-lib 说法作废）                                                                                                        | M5 导出 Story                                      |
+| geom(kurbo) / font(allsorts) / license(ed25519-dalek) | 三个 crate 的 `[dependencies]` 为空，属"占位"                                                                                                                    | M3 路径编辑 / M5 字体 / M6 许可                    |
+| Konva 依赖                                            | `packages/renderer` 只依赖 `@stackits/shared-types`，尚无 konva                                                                                                  | S0-5.2                                             |
+| React 18 + Vite + Zustand                             | `apps/ui` 无运行时依赖（仅 workspace 包）                                                                                                                        | S0-3.1                                             |
+| Tauri 2 壳                                            | `apps/desktop` 是占位包，**无 `src-tauri`**；workspace 成员只有四个 crate                                                                                        | S0-2.1（届时在 ADR 0001 追加"workspace 成员演进"） |
+| `apps/desktop/src-tauri` 作为第五个 workspace 成员    | 未加入                                                                                                                                                           | S0-2.1                                             |
+
+### 3.5 两条已确认的工程决策（勿再反问）
+
+- **cargo 网络策略**：仓库内 `.cargo/config.toml` 只放机器无关项（当前仅 `[net] retry = 3`）；代理/`NO_PROXY`/`offline` 一律放**用户级** `~/.cargo/config.toml` 或 shell 环境，CI 显式设 `CARGO_NET_RETRY`。理由与操作见 `docs/dev-setup.md` §3。
+- **大文件策略**：B1–B5 基准 SVG 一律不入库（由固定种子重生成），`benchmarks/files/manifest.json` 入库以便漂移可审；真实样本将来放 `benchmarks/files/real/` 并走 Git LFS（`.gitattributes` 预留了注释掉的 LFS 规则）。
+
+### 3.6 已知验证缺口（已实证，不是推测；修复需在对应 Story 内补测）
+
+| 缺口                                                           | 证据                                                                                                                                      | 应补的测试                                                            |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `ElementFrame::attribute` 对“缺失”与“空值”无测试（防错自检 C） | 临时探针实测：缺失返回 `None`，`width=""` 返回 `Some("")`，`height="10"` 返回 `Some("10")`；`crates/parser/src/lib.rs` 测试模块无对应用例 | 三个用例：缺失键、空字符串值、合法值；期望值写进断言而非注释          |
+| `parse_length` 未覆盖空字符串与非法单位大小写                  | `length_units_convert` 只测 `"10"`/`"10px"`/`"10pt"`/`"1in"`/`"0"`/`"-5"`/`"auto"`，缺 `""` 与 `"10PX"`                                   | 补 `parse_length("") == None` 与 `parse_length("10PX") == Some(10.0)` |
+| 包级 `lib`/`types` 未全部显式声明                              | 见 §3.4 对应行                                                                                                                            | 各包触及 DOM/Node API 时补齐（不是预先补）                            |
+
+关于 防错自检 C 的现阶段结论：**部分涉及、部分未覆盖**。`parse_length` 对非法单位（`auto`、`0`、`-5`）有显式断言，这一面合格；`attribute()` 缺失/空值面只有上面探针的实测记录，尚无入库单测，因此不得在自检表里写成“已核对通过”。
