@@ -14,6 +14,18 @@ target/
 **/*.rs.bk
 Cargo.lock.bak
 
+# Benchmark corpus
+#
+# B1-B5 are reproducible from fixed seeds with `pnpm bench:gen`, so committing
+# 5-50 MiB SVGs would bloat history for no gain. `manifest.json` IS tracked:
+# any drift in the generator shows up there as a reviewable diff.
+benchmarks/files/B1-matplotlib-multipanel.svg
+benchmarks/files/B2-ai-path-explosion.svg
+benchmarks/files/B3-inkscape-deep-nesting.svg
+benchmarks/files/B4-katex-formulas.svg
+benchmarks/files/B5-extreme-50mb.svg
+benchmarks/files/real/
+
 # Benchmark artifacts
 benchmarks/derived/*.json
 benchmarks/derived/fixtures/

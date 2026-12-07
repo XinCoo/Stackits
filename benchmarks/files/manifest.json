@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "generator": "node benchmarks/files/generate.mjs (fixed seeds, deterministic)",
+  "files": [
+    {
+      "id": "B1",
+      "file": "B1-matplotlib-multipanel.svg",
+      "bytes": 5242880,
+      "mib": 5,
+      "nodes": 50207,
+      "maxDepth": 4,
+      "seed": 1715004,
+      "sha256": "1a7972a1d4623a94fec6cd27964d40c6bc642ebfb91e11995da49f3a428917e6",
+      "shape": "panels",
+      "license": "CC0-1.0",
+      "synthetic": true,
+      "redistributable": true
+    },
+    {
+      "id": "B2",
+      "file": "B2-ai-path-explosion.svg",
+      "bytes": 31457280,
+      "mib": 30,
+      "nodes": 150007,
+      "maxDepth": 3,
+      "seed": 2833485,
+      "sha256": "79d77ea46c02a6c5e046f1129e198279ecb1029fb9fa3a652217214746a7e0e9",
+      "shape": "paths",
+      "license": "CC0-1.0",
+      "synthetic": true,
+      "redistributable": true
+    },
+    {
+      "id": "B3",
+      "file": "B3-inkscape-deep-nesting.svg",
+      "bytes": 10622404,
+      "mib": 10.13,
+      "nodes": 83007,
+      "maxDepth": 14,
+      "seed": 3951966,
+      "sha256": "2d8891f982a4eb89a80b80ac14d9192120ddb63c895ea9121d4e2023e8c69c80",
+      "shape": "nested",
+      "license": "CC0-1.0",
+      "synthetic": true,
+      "redistributable": true
+    },
+    {
+      "id": "B4",
+      "file": "B4-katex-formulas.svg",
+      "bytes": 2097152,
+      "mib": 2,
+      "nodes": 3007,
+      "maxDepth": 4,
+      "seed": 5070447,
+      "sha256": "14cbadceb5e6241868be493a3231d6d8532272e5f541349d84e016b437496251",
+      "shape": "formulas",
+      "license": "CC0-1.0",
+      "synthetic": true,
+      "redistributable": true
+    },
+    {
+      "id": "B5",
+      "file": "B5-extreme-50mb.svg",
+      "bytes": 52428800,
+      "mib": 50,
+      "nodes": 200007,
+      "maxDepth": 3,
+      "seed": 6188922,
+      "sha256": "dd8f8e04629478728e05f36da6415f3957462027b3d09e122760f41eaf51635c",
+      "shape": "mixed",
+      "license": "CC0-1.0",
+      "synthetic": true,
+      "redistributable": true
+    }
+  ]
+}

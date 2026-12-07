@@ -18,7 +18,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "bench": "node benchmarks/runner/cli.mjs all",
-    "bench:gen": "node benchmarks/runner/cli.mjs gen",
+    "bench:gen": "node benchmarks/files/generate.mjs && node benchmarks/files/count-nodes.mjs --check && node benchmarks/runner/cli.mjs gen",
     "bench:parse": "node benchmarks/runner/cli.mjs parse",
     "bench:render": "node benchmarks/runner/cli.mjs render",
     "bench:gate": "node benchmarks/runner/cli.mjs gate",
@@ -26,7 +26,8 @@
     "verify": "pnpm lint && pnpm format:check && pnpm depcheck:arch && pnpm -r build && pnpm test",
     "clean": "node scripts/clean.mjs",
     "bundle:story": "node scripts/bundle-story.mjs",
-    "bundle:story:s0-1-3": "node scripts/bundle-story-s0-1-3.mjs"
+    "bundle:story:s0-1-3": "node scripts/bundle-story-s0-1-3.mjs",
+    "bundle:story:s0-7-1": "node scripts/bundle-story-s0-7-1.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
