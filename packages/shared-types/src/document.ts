@@ -1,30 +1,273 @@
 /**
- * Document / layer model.
+ * Document model — the ONLY source of truth (architecture rule 1).
  *
- * Persistence contract: the document is the project file. It is versioned by
- * {@link DOCUMENT_SCHEMA_VERSION} and migrated explicitly; it is never derived from a
- * renderer snapshot.
+ * Everything a project file stores lives here: nodes, layers, page geometry, reusable components,
+ * assets and import provenance. Nothing in this file may reference a rendering library, and nothing
+ * may be derived from a renderer's own serialisation format. Renderers read these structures; they
+ * never own them.
+ *
+ * Naming: the canonical type names come from the design document (A.3.1) — `SceneNode`,
+ * `DocumentModel`, `CanvasInfo`, `NodeStyle`, `BlendMode`, `Unit`. The older in-repo spellings
+ * (`Node`, `Document`, `Canvas`) are exported as type-level aliases so existing call sites keep
+ * compiling without a second definition appearing anywhere.
+ *
+ * `node.ts` and `mat2d.ts` are compatibility shims that re-export from here and from `matrix.ts`.
  */
 
-import type { Mat2D } from "./mat2d.js";
-import type { Node } from "./node.js";
+import type { Matrix } from "./matrix.js";
+
+/**
+ * Branded node identifier.
+ *
+ * Rule 9: IDs are stable and unique, and must remain valid across save/load so that comments,
+ * citations, and AI edits can reference them. The brand prevents a raw string from being passed
+ * where a resolved ID is expected.
+ */
+export type NodeId = string & { readonly __brand: "StackitsNodeId" };
 
 /** Bumped on every incompatible change to the persisted shape. */
 export const DOCUMENT_SCHEMA_VERSION = 1;
 
-/** Page geometry, in user units (pt by default for print-oriented figures). */
-export interface Canvas {
+/**
+ * Length unit used by a canvas.
+ *
+ * Scientific figures are laid out in print units, so the unit is a document fact rather than an
+ * editor preference: a 255-unit-wide canvas means 255 pt, not 255 px on the author's monitor.
+ * `"user"` is the escape hatch for documents whose unit cannot be recovered (imported SVG without
+ * a physical size).
+ */
+export type Unit = "pt" | "px" | "mm" | "cm" | "in" | "user";
+
+/** Default unit for new documents: points, matching the page presets in the service layer. */
+export const DEFAULT_UNIT: Unit = "pt";
+
+/** Conversion factors to points (1 pt = 1/72 in). `"user"` is intentionally absent. */
+export const UNIT_TO_POINTS: Readonly<Record<Exclude<Unit, "user">, number>> = {
+  pt: 1,
+  px: 0.75,
+  mm: 72 / 25.4,
+  cm: 72 / 2.54,
+  in: 72,
+};
+
+/**
+ * Blend mode for a node, matching the CSS/SVG `mix-blend-mode` keyword set.
+ *
+ * Kept as a closed union: an unknown mode must be rejected at import, not silently treated as
+ * `normal`, because "the shadows look wrong" is much harder to debug than a refused value.
+ */
+export type BlendMode =
+  | "normal"
+  | "multiply"
+  | "screen"
+  | "overlay"
+  | "darken"
+  | "lighten"
+  | "color-dodge"
+  | "color-burn"
+  | "hard-light"
+  | "soft-light"
+  | "difference"
+  | "exclusion"
+  | "hue"
+  | "saturation"
+  | "color"
+  | "luminosity";
+
+/** Paint value: a CSS colour string or `none`. */
+export type Paint = string;
+
+/** Stroke description kept declarative so it survives serialisation round-trips. */
+export interface StrokeStyle {
+  paint: Paint;
+  width: number;
+  linecap: "butt" | "round" | "square";
+  linejoin: "miter" | "round" | "bevel";
+  dashArray: readonly number[];
+}
+
+/** Every node kind currently representable in a document. */
+export type NodeKind =
+  "group" | "path" | "rect" | "ellipse" | "line" | "text" | "image" | "component";
+
+/**
+ * The style facets of a node, grouped for the properties panel.
+ *
+ * The persisted node interfaces keep `fill`/`stroke`/`opacity` inline rather than nested inside a
+ * `style` object — that layout is what import, hit-testing and the headless backend already read,
+ * and nesting it now would be a schema migration with no behavioural gain. {@link nodeStyleOf} and
+ * {@link applyNodeStyle} give the grouped view without forking the storage shape.
+ */
+export interface NodeStyle {
+  fill: Paint;
+  stroke: StrokeStyle | null;
+  /** 0..1, multiplied down the group chain by renderers. */
+  opacity: number;
+  blendMode: BlendMode;
+  visible: boolean;
+  locked: boolean;
+}
+
+/** Properties shared by every node, in every layer. */
+export interface NodeBase {
+  readonly id: NodeId;
+  readonly kind: NodeKind;
+  /** Author-visible name; falls back to `kind + short id` in the UI when absent. */
+  name?: string;
+  visible: boolean;
+  locked: boolean;
+  /** Resolved matrix against the document root — never a nested chain (rule 3). */
+  transform: Matrix;
+  /** 0..1 */
+  opacity: number;
+  /** Absent means `"normal"`; optional so older documents stay valid. */
+  blendMode?: BlendMode;
+}
+
+/**
+ * Vector path.
+ *
+ * Rule 4: `originalD` is immutable after import and is what "restore" and "simplify" replay from.
+ * A simplification is stored as an addition, never as a replacement.
+ */
+export interface PathNode extends NodeBase {
+  readonly kind: "path";
+  /** Author-facing path data, possibly simplified. */
+  d: string;
+  /** Exact path data as imported. Never overwritten by cleanup operations (rule 4/5). */
+  readonly originalD: string;
+  fill: Paint;
+  stroke: StrokeStyle | null;
+  fillRule: "nonzero" | "evenodd";
+  /** Present only when `d` differs from `originalD` because of a reversible simplification. */
+  simplification?: Simplification;
+}
+
+/** Reversible record of a path simplification (rule 4). */
+export interface Simplification {
+  /** Algorithm identifier, e.g. `"rdp"`. */
+  readonly algorithm: string;
+  /** Algorithm parameters, replayed to reproduce `d` from `originalD`. */
+  readonly params: Readonly<Record<string, number>>;
+  /** The `d` value stored in {@link PathNode.d} at simplification time. */
+  readonly simplifiedD: string;
+  /** Maximum deviation the algorithm was allowed to introduce, in user units. */
+  readonly tolerance: number;
+}
+
+export interface RectNode extends NodeBase {
+  readonly kind: "rect";
+  width: number;
+  height: number;
+  /** Corner radius; clamped to `min(width, height) / 2` at render time. */
+  cornerRadius: number;
+  fill: Paint;
+  stroke: StrokeStyle | null;
+}
+
+export interface EllipseNode extends NodeBase {
+  readonly kind: "ellipse";
+  radiusX: number;
+  radiusY: number;
+  fill: Paint;
+  stroke: StrokeStyle | null;
+}
+
+export interface LineNode extends NodeBase {
+  readonly kind: "line";
+  x: number;
+  y: number;
+  x2: number;
+  y2: number;
+  stroke: StrokeStyle | null;
+}
+
+export interface TextNode extends NodeBase {
+  readonly kind: "text";
+  text: string;
+  fontFamily: string;
+  fontSize: number;
+  fontWeight: number;
+  italic: boolean;
+  align: "left" | "center" | "right";
+  /** TeX source when the text is a formula; rendered by the formula engine, stored as source. */
+  formula: string | null;
+  fill: Paint;
+}
+
+export interface ImageNode extends NodeBase {
+  readonly kind: "image";
+  /** Content hash of the embedded bytes; the bytes themselves live in the document asset table. */
+  assetId: string;
+  width: number;
+  height: number;
+}
+
+/**
+ * A placed reference to a reusable definition.
+ *
+ * The definition holds the geometry; the instance holds only what differs. This is how a repeated
+ * panel (a legend, an axis template, a symbol) stays one object to edit and one object to keep in
+ * sync, instead of N copies that drift.
+ */
+export interface ComponentNode extends NodeBase {
+  readonly kind: "component";
+  /** Id of the definition in {@link DocumentModel.components}. */
+  readonly componentId: string;
+  width: number;
+  height: number;
+  /** Per-instance text overrides, keyed by the slot name declared on the definition. */
+  overrides: Readonly<Record<string, string>>;
+}
+
+export interface GroupNode extends NodeBase {
+  readonly kind: "group";
+  children: readonly SceneNode[];
+}
+
+/** Node kinds that can be nested inside a group or a layer. */
+export type LeafNode =
+  PathNode | RectNode | EllipseNode | LineNode | TextNode | ImageNode | ComponentNode;
+
+/** Any node. A group is a node whose children are nodes. */
+export type SceneNode = LeafNode | GroupNode;
+
+/** Historical spelling kept as a type-level alias; identical to {@link SceneNode}. */
+export type Node = SceneNode;
+
+/**
+ * A reusable node subtree that {@link ComponentNode} instances point at.
+ *
+ * Definitions live in the document, not in a global library, so opening a file never silently
+ * changes what it looks like because a shared symbol was edited elsewhere.
+ */
+export interface ComponentDefinition {
+  readonly id: string;
+  name: string;
+  /** Geometry, in definition-local coordinates. */
+  readonly children: readonly SceneNode[];
+  /** Names a caller may override per instance. */
+  readonly slots?: readonly string[];
+}
+
+/** Page geometry, in {@link CanvasInfo.unit} (pt by default for print-oriented figures). */
+export interface CanvasInfo {
   width: number;
   height: number;
   /** Background paint; `null` means transparent. */
   background: string | null;
+  /** Absent means {@link DEFAULT_UNIT}. */
+  unit?: Unit;
 }
+
+/** Historical spelling kept as a type-level alias; identical to {@link CanvasInfo}. */
+export type Canvas = CanvasInfo;
 
 /**
  * A layer groups nodes for visibility/lock/z-order.
  *
- * Layers exist so that "hide the guide layer" and "lock the axes layer" are document facts,
- * not editor state — and so AI cleanup can operate on a bounded subtree.
+ * Layers exist so that "hide the guide layer" and "lock the axes layer" are document facts, not
+ * editor state — and so AI cleanup can operate on a bounded subtree.
  */
 export interface Layer {
   readonly id: string;
@@ -32,8 +275,8 @@ export interface Layer {
   visible: boolean;
   locked: boolean;
   /** Offset applied to every node in the layer, already flattened (rule 3). */
-  transform: Mat2D;
-  children: readonly Node[];
+  transform: Matrix;
+  children: readonly SceneNode[];
 }
 
 /**
@@ -65,16 +308,16 @@ export interface ImportWarning {
   readonly location: string;
 }
 
-/** The whole project document. */
-export interface Document {
-  readonly schemaVersion: typeof DOCUMENT_SCHEMA_VERSION;
+/** Document-level identity and authorship, separated from the geometry payload. */
+export interface DocumentMeta {
   readonly id: string;
   name: string;
-  canvas: Canvas;
-  layers: readonly Layer[];
-  /** Imported assets, keyed by content hash (`assetId` on {@link import("./node.js").ImageNode}). */
-  assets: Readonly<Record<string, AssetEntry>>;
-  provenance?: ImportProvenance;
+  /** ISO-8601 instants, written by the persistence layer. */
+  readonly createdAt?: string;
+  readonly updatedAt?: string;
+  readonly author?: string;
+  readonly description?: string;
+  readonly tags?: readonly string[];
 }
 
 export interface AssetEntry {
@@ -83,4 +326,110 @@ export interface AssetEntry {
   readonly byteLength: number;
   /** UTF-8 / base64 payload reference; resolution is a service-layer concern. */
   readonly ref: string;
+}
+
+/** The whole project document. */
+export interface DocumentModel {
+  readonly schemaVersion: typeof DOCUMENT_SCHEMA_VERSION;
+  readonly id: string;
+  name: string;
+  canvas: CanvasInfo;
+  layers: readonly Layer[];
+  /** Reusable definitions referenced by {@link ComponentNode} instances, keyed by definition id. */
+  components: Readonly<Record<string, ComponentDefinition>>;
+  /** Imported assets, keyed by content hash (`assetId` on {@link ImageNode}). */
+  assets: Readonly<Record<string, AssetEntry>>;
+  provenance?: ImportProvenance;
+}
+
+/** Historical spelling kept as a type-level alias; identical to {@link DocumentModel}. */
+export type Document = DocumentModel;
+
+/** Narrow a node to a specific kind without an unchecked cast at every call site. */
+export function isNodeOfKind<K extends NodeKind>(
+  node: SceneNode,
+  kind: K,
+): node is Extract<SceneNode, { kind: K }> {
+  return node.kind === kind;
+}
+
+/**
+ * Read the style facets of a node as one value.
+ *
+ * Image and line nodes carry no `fill`, so the grouped view reports `"none"` for them rather than
+ * inventing a colour the renderer would then have to ignore.
+ */
+export function nodeStyleOf(node: SceneNode): NodeStyle {
+  return {
+    fill: fillOf(node),
+    stroke: "stroke" in node ? node.stroke : null,
+    opacity: node.opacity,
+    blendMode: node.blendMode ?? "normal",
+    visible: node.visible,
+    locked: node.locked,
+  };
+}
+
+/**
+ * Write the style facets of a node back, returning a new node.
+ *
+ * Only the facets the node actually has are written: asking to set `fill` on a line is a no-op
+ * rather than a type error, because the properties panel shares one control set across kinds.
+ */
+export function applyNodeStyle(node: SceneNode, style: NodeStyle): SceneNode {
+  switch (node.kind) {
+    case "path": {
+      return { ...withCommon(node, style), fill: style.fill, stroke: style.stroke };
+    }
+    case "rect": {
+      return { ...withCommon(node, style), fill: style.fill, stroke: style.stroke };
+    }
+    case "ellipse": {
+      return { ...withCommon(node, style), fill: style.fill, stroke: style.stroke };
+    }
+    case "text": {
+      return { ...withCommon(node, style), fill: style.fill };
+    }
+    case "line": {
+      return { ...withCommon(node, style), stroke: style.stroke };
+    }
+    case "image":
+    case "group":
+    case "component": {
+      return withCommon(node, style);
+    }
+  }
+}
+
+/**
+ * Copy the facets every node kind shares.
+ *
+ * Generic in the node type so each `switch` branch keeps its narrowed type: spreading a union
+ * directly would widen the result back to {@link SceneNode} and lose the discriminant.
+ */
+function withCommon<T extends SceneNode>(node: T, style: NodeStyle): T {
+  return {
+    ...node,
+    opacity: style.opacity,
+    blendMode: style.blendMode,
+    visible: style.visible,
+    locked: style.locked,
+  };
+}
+
+function fillOf(node: SceneNode): Paint {
+  switch (node.kind) {
+    case "path":
+    case "rect":
+    case "ellipse":
+    case "text": {
+      return node.fill;
+    }
+    case "line":
+    case "image":
+    case "group":
+    case "component": {
+      return "none";
+    }
+  }
 }

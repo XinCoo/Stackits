@@ -3,7 +3,7 @@
  * lifecycle invariants in one place instead of in every backend.
  */
 
-import type { Document, NodeId, Vec2 } from "@stackits/shared-types";
+import type { DocumentModel, ExportOptions, NodeId, NodePatch, Vec2 } from "@stackits/shared-types";
 import type {
   HitResult,
   RasterOptions,
@@ -13,7 +13,7 @@ import type {
   RendererCapabilities,
   Viewport,
 } from "./renderer.js";
-import { RendererNotMountedError } from "./renderer.js";
+import { RendererCapabilityError, RendererNotMountedError } from "./renderer.js";
 
 /** Default hit tolerance in CSS pixels; callers can override per invocation. */
 export const DEFAULT_HIT_TOLERANCE = 4;
@@ -35,7 +35,7 @@ export class DefaultRenderer implements Renderer {
 
   private readonly backend: RendererBackend;
   private viewport: Viewport;
-  private lastDocument: Document | null = null;
+  private lastDocument: DocumentModel | null = null;
   private lastOptions: RenderOptions | undefined;
   private mounted = false;
 
@@ -73,7 +73,7 @@ export class DefaultRenderer implements Renderer {
     this.render(this.lastDocument, this.viewport, this.lastOptions);
   }
 
-  public render(doc: Document, viewport?: Viewport, options?: RenderOptions): void {
+  public render(doc: DocumentModel, viewport?: Viewport, options?: RenderOptions): void {
     this.assertMounted();
     if (viewport !== undefined) this.viewport = viewport;
     this.lastDocument = doc;
@@ -81,7 +81,7 @@ export class DefaultRenderer implements Renderer {
     this.backend.render(doc, this.viewport, options);
   }
 
-  public hitTest(doc: Document, point: Vec2, tolerance = DEFAULT_HIT_TOLERANCE): HitResult[] {
+  public hitTest(doc: DocumentModel, point: Vec2, tolerance = DEFAULT_HIT_TOLERANCE): HitResult[] {
     this.assertMounted();
     return this.backend.hitTest(doc, point, tolerance);
   }
@@ -103,6 +103,30 @@ export class DefaultRenderer implements Renderer {
       quality: options.quality ?? 1,
       pixelRatio: options.pixelRatio ?? this.viewport.devicePixelRatio,
     });
+  }
+
+  public updateNodes(patches: readonly NodePatch[]): void {
+    this.assertMounted();
+    if (this.lastDocument === null) {
+      throw new RendererNotMountedError();
+    }
+
+    // A backend that can patch avoids repainting 200k nodes for a one-handle drag; one that cannot
+    // falls back to a full pass, which is correct but slower. Either way the document model stays
+    // the source of truth — the renderer only receives what changed.
+    if (this.backend.patch !== undefined) {
+      this.backend.patch(this.lastDocument, patches);
+      return;
+    }
+    this.backend.render(this.lastDocument, this.viewport, this.lastOptions);
+  }
+
+  public async export(options: ExportOptions): Promise<Uint8Array> {
+    this.assertMounted();
+    if (this.backend.export === undefined) {
+      throw new RendererCapabilityError(`export to ${options.format}`);
+    }
+    return this.backend.export(options);
   }
 
   private assertMounted(): void {

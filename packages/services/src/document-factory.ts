@@ -55,6 +55,9 @@ export function createDocument(input: CreateDocumentInput): Document {
     name: input.name,
     canvas,
     layers: [layer],
+    // No reusable definitions or assets yet; both are required so every document states them
+    // explicitly rather than relying on a reader's default.
+    components: {},
     assets: {},
   };
 }

@@ -71,6 +71,7 @@ function document(layers: readonly Layer[]): Document {
     name: "Fixture",
     canvas: { width: 100, height: 100, background: null },
     layers,
+    components: {},
     assets: {},
   };
 }

@@ -42,6 +42,7 @@ function document(): Document {
         children: [rect("node_default_1")],
       },
     ],
+    components: {},
     assets: {},
   };
 }
