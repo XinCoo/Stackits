@@ -18,8 +18,13 @@ import prettier from "eslint-config-prettier";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 
-/** Type-checked sources: production TypeScript only. */
-const SOURCE_TS = ["packages/**/src/**/*.ts", "apps/**/src/**/*.ts"];
+/** Type-checked sources: production TypeScript only, including the JSX tree of the shell. */
+const SOURCE_TS = [
+  "packages/**/src/**/*.ts",
+  "apps/**/src/**/*.ts",
+  "apps/**/web/**/*.ts",
+  "apps/**/web/**/*.tsx",
+];
 
 /** Re-scope a typescript-eslint preset to the checked sources. */
 const forSources = (configs) => configs.map((config) => ({ ...config, files: SOURCE_TS }));
@@ -62,7 +67,7 @@ export default tseslint.config(
   // The base preset attaches the parser without asking for type information, so config files and
   // tests (which no package tsconfig covers) are still parseable. The type-checked preset is then
   // layered on top for production sources only.
-  ...tseslint.configs.recommended.map((config) => ({ ...config, files: ["**/*.ts"] })),
+  ...tseslint.configs.recommended.map((config) => ({ ...config, files: ["**/*.{ts,tsx}"] })),
   ...forSources(tseslint.configs.recommendedTypeChecked),
   {
     files: SOURCE_TS,

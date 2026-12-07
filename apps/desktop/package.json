@@ -2,7 +2,7 @@
   "name": "@stackits/desktop",
   "version": "0.0.0",
   "private": true,
-  "description": "Tauri desktop host boundary for Stackits",
+  "description": "Tauri desktop host: Rust application crate in src-tauri/ plus the host-probe boundary",
   "license": "MIT OR Apache-2.0",
   "type": "module",
   "main": "./dist/index.js",
@@ -19,6 +19,13 @@
   "sideEffects": false,
   "scripts": {
     "build": "tsc -b",
-    "clean": "tsc -b --clean"
+    "clean": "tsc -b --clean",
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build:app": "tauri build",
+    "check:rust": "cargo check --manifest-path src-tauri/Cargo.toml"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0"
   }
 }

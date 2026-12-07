@@ -110,3 +110,51 @@ adding `import "@stackits/renderer";` to `packages/core/src/index.ts`, confirmin
 `depcheck:arch` exits 1 with `core-does-not-depend-on-renderer`, then removing the import and
 confirming the check returns to green. A boundary rule that has never been observed failing is an
 untested rule.
+
+## Workspace membership (amended by S0-2.1)
+
+S0-1.1 pinned `members` to exactly four crates and recorded the reason: `cargo build --workspace`
+was the story's acceptance command, and a fifth member would have made that command mean something
+it did not yet support. S0-2.1 pays that debt and changes the count, so the change is recorded here
+rather than left visible only in `Cargo.toml`.
+
+**Before (S0-1.1):** `crates/parser`, `crates/geom`, `crates/font`, `crates/license` — four
+reusable libraries, no application crate.
+
+**After (S0-2.1):** the same four, plus `apps/desktop/src-tauri` as a fifth member.
+
+### Why the app crate is a member and not `exclude`d
+
+The alternative — `exclude = ["apps/desktop/src-tauri"]` plus its own lockfile — was rejected on
+three counts:
+
+1. **One lockfile.** An excluded crate resolves its own dependency graph, so `tauri`'s transitive
+   versions could drift from the ones the rest of the workspace builds against. The measured cost of
+   that drift is not theoretical: resolving outside the workspace's MSRV-aware resolver is what
+   pulled `tauri 2.13`, `tauri-utils 2.11`, `wry 0.58` and `time 0.3.55` — all requiring rustc
+   ≥ 1.88 — into a workspace pinned to 1.87.0.
+2. **One `target/`.** A separate crate root means a separate build directory and a cold rebuild of
+   the shared Tauri tree on every switch.
+3. **Coverage by the existing gates.** `cargo clippy --workspace --all-targets` and
+   `cargo test --workspace` reach a member automatically; an excluded crate needs its own gate
+   wiring, which is exactly the kind of second path that rots.
+
+### Why it is still not under `crates/`
+
+The four `crates/*` entries are **libraries** with no `main` and no Tauri dependency; they are the
+parts of a future WASM/sidecar split that must stay framework-free. `apps/desktop/src-tauri` is an
+**application**: it owns a window, a menu, and plugin registration, and nothing may depend on it.
+Keeping it under `apps/` keeps that asymmetry readable from the directory listing alone.
+
+### Consequences
+
+- `cargo build --workspace` (AC5) now compiles the Tauri tree, so the pin in `rust-toolchain.toml`
+  is load-bearing rather than decorative: without a pinned channel the workspace would not build on
+  a machine whose default toolchain is older than 1.92.
+- `resolver = "3"` in the root `Cargo.toml` is required, not stylistic. Resolver 2 does not consult
+  `rust-version` when choosing versions, which is how the MSRV-incompatible set above got locked in
+  the first place.
+- The app crate depends on `stackits-parser`, not on a copy of its types: the IPC error shape and
+  the frozen policy tables have exactly one definition (architecture rules 11 and 12).
+- Adding a sixth member later (for example a CLI) requires no new decision — it is the same rule
+  applied again: a member if it shares the dependency graph, under `apps/` if it is an application.

@@ -1,6 +1,26 @@
 [workspace]
-resolver = "2"
-members = ["crates/parser", "crates/geom", "crates/font", "crates/license"]
+resolver = "3"
+# Resolver 3 is MSRV-aware: `cargo update` refuses to pick a version whose `rust-version` exceeds
+# the workspace's. Without it, adding a Tauri dependency silently pulls `tauri-utils 2.11`,
+# `wry 0.58` and `time 0.3.55`, all of which need rustc >= 1.88 - and the failure surfaces as an
+# unreadable wall of "requires rustc 1.92" instead of "this version is too new for you". With it,
+# cargo picks the newest version each dependency can actually compile under 1.87.0.
+members = [
+    "crates/parser",
+    "crates/geom",
+    "crates/font",
+    "crates/license",
+    "apps/desktop/src-tauri",
+]
+# S0-1.1 pinned this to exactly four crates so that `cargo build --workspace` could not silently
+# grow. S0-2.1 restores the deferred Tauri host, and it is a member on purpose: one lockfile, one
+# `target/` directory shared by every crate, and `cargo clippy --workspace` covering the app crate
+# too. It is an *application* crate under `apps/`, not a library under `crates/` - the split is what
+# keeps "four reusable libraries" readable at a glance. See ADR 0001, "Workspace membership".
+
+# The app crate is only buildable with the Tauri CLI's environment present; it still compiles as a
+# plain crate, which is what `cargo build --workspace` exercises here.
+exclude = []
 
 [workspace.package]
 version = "0.1.0"
@@ -11,16 +31,29 @@ publish = false
 
 [workspace.dependencies]
 stackits-geom = { path = "crates/geom" }
-# Only the dependencies a sibling crate actually consumes live here. `stackits-font`,
-# `stackits-parser` and `stackits-license` are intentionally absent: nothing depends on them yet, and
-# cargo warns about every unused workspace dependency. They join this table as plain path
-# dependencies when the Tauri host starts using them in the IPC story.
+stackits-parser = { path = "crates/parser" }
+# Only the dependencies a sibling crate actually consumes live here. `stackits-font` and
+# `stackits-license` are intentionally absent: nothing depends on them yet, and cargo warns about
+# every unused workspace dependency. `stackits-parser` joined in S0-2.1, when the Tauri host started
+# reusing the contract types.
 quick-xml = "0.42"
 # serde/serde_json came with S0-1.3: serde derives power the cross-language contract structs and
 # serde_json drives the bidirectional fixture tests. Both are MIT or Apache-2.0 licensed, so
 # architecture rule 10 (no paid production dependency) still holds.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# --- S0-2.1: the Tauri host -------------------------------------------------------------------
+# Pinned to 2.11.x, not the 2.13.x that `"2"` would resolve to today. tauri 2.12+ raises its MSRV
+# to 1.92, and this workspace pins 1.87.0 in `rust-toolchain.toml`. The whole point of a pinned
+# toolchain is that `cargo build` either works everywhere or fails loudly here; letting cargo pick
+# a version that needs a newer rustc would push that failure onto whoever builds next. All six
+# crates below are MIT OR Apache-2.0 (architecture rule 10).
+tauri = "2.11"
+tauri-build = "2.6"
+tauri-plugin-single-instance = "2.4"
+tauri-plugin-dialog = "2.7"
+tauri-plugin-fs = "2.5"
+tauri-plugin-window-state = "2.4"
 # Lint policy shared by every crate. Crates opt in with `[lints] workspace = true`.
 # Warnings here are CI-visible; only correctness-level lints are denied so that a new
 # pedantic suggestion in a future clippy release cannot turn the build red on its own.

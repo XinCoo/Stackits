@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "//": "Type-check project for the browser bundle only. It is separate from the package tsconfig because the package is a NodeNext library with no DOM lib, while this tree is JSX + DOM. Vite transpiles; this file is what actually checks it, so it must stay in the gate list (`pnpm --filter @stackits/ui typecheck:web`).",
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "types": ["vite/client"],
+
+    "jsx": "react-jsx",
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "useUnknownInCatchVariables": true,
+
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+
+    "baseUrl": ".",
+    "paths": {
+      "@stackits/shared-types": ["../../packages/shared-types/src/index.ts"],
+      "@stackits/core": ["../../packages/core/src/index.ts"],
+      "@stackits/renderer": ["../../packages/renderer/src/index.ts"],
+      "@stackits/services": ["../../packages/services/src/index.ts"],
+      "@stackits/ui": ["../src/index.ts"],
+      "@stackits/desktop": ["../../desktop/src/index.ts"]
+    }
+  },
+  "include": ["**/*.ts", "**/*.tsx"]
+}

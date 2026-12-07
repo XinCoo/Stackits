@@ -12,19 +12,27 @@ the repo up — including when that "whoever" is an AI agent reading this file.
 - [6. Large files and Git LFS](#6-large-files-and-git-lfs)
 - [7. Browser-dependent checks](#7-browser-dependent-checks)
 - [8. Troubleshooting](#8-troubleshooting)
+- [9. Desktop shell (Tauri 2)](#9-desktop-shell-tauri-2)
 
 ## 1. Prerequisites
 
-| Tool    | Version                | Notes                                                             |
-| ------- | ---------------------- | ----------------------------------------------------------------- |
-| Node.js | `>=22 <25`             | Enforced by `engines` in the root `package.json`                  |
-| pnpm    | `12.26.0`              | Pinned by `packageManager`; run `corepack enable` once            |
-| Rust    | `>=1.87` (MSVC on Win) | `rust-version` in the root `Cargo.toml`; `rustfmt` + `clippy`     |
-| Git     | any recent             | `core.autocrlf` is neutralised by `.gitattributes` (see below)    |
-| Git LFS | optional               | Only needed once real (non-reproducible) benchmark samples arrive |
+| Tool     | Version           | Notes                                                              |
+| -------- | ----------------- | ------------------------------------------------------------------ |
+| Node.js  | `>=22 <25`        | Enforced by `engines` in the root `package.json`                   |
+| pnpm     | `12.26.0`         | Pinned by `packageManager`; run `corepack enable` once             |
+| Rust     | `1.87.0` (pinned) | `rust-toolchain.toml`; `rust-version` in `Cargo.toml` is the same  |
+| Git      | any recent        | `core.autocrlf` is neutralised by `.gitattributes` (see below)     |
+| Git LFS  | optional          | Only needed once real (non-reproducible) benchmark samples arrive  |
+| WebView2 | any recent        | Windows only: Tauri 2 renders in Edge WebView2, preinstalled on 11 |
 
 Rust is a hard requirement even for front-end-only work: `pnpm verify` does not run cargo, but
-`crates/*` is a workspace member and any `cargo build --workspace` (including CI's) compiles it.
+`crates/*` and `apps/desktop/src-tauri` are workspace members, so any `cargo build --workspace`
+(including CI's) compiles them — and the app crate pulls the whole Tauri dependency tree.
+
+`rust-toolchain.toml` pins the channel to `1.87.0`, so rustup switches toolchains automatically
+inside this checkout (`rustup show active-toolchain` prints
+`... (overridden by 'D:\DSH\Stackits\rust-toolchain.toml')`). Do not "fix" a build by running
+`cargo +stable`; the pin exists because Tauri 2.11's tree is not buildable on every rustc.
 
 ### Line endings
 
@@ -165,11 +173,61 @@ non-visual path (parse it, count nodes) and keep browser checks to the small fil
 
 ## 8. Troubleshooting
 
-| Symptom                                                       | Cause and fix                                                                                                                                   |
-| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cargo` cannot reach the registry, `git`/`npm` work           | Dead local or `git config` proxy. Fix in `~/.cargo/config.toml` or `NO_PROXY` — **not** in the repo. See [section 3](#3-cargo-and-the-network). |
-| Every file shows as modified after cloning                    | `core.autocrlf=true` with a checkout predating `.gitattributes`; re-checkout (`git rm --cached -r . && git reset --hard`).                      |
-| `pnpm format:check` fails on `__fixtures__` or a story bundle | Those paths are excluded in `.prettierignore`; if the exclusion was lost, `pnpm test` and the bundle script regenerate them anyway.             |
-| `depcheck:arch` says a package produced no modules            | The package's `src/index.ts` is missing or the build has not run. The checker fails rather than passing vacuously.                              |
-| `pnpm -r build` fails on an import that `pnpm test` accepts   | Vitest aliases resolve to `src/`, the build resolves through project references. The import is undeclared — add it to `package.json`.           |
-| Rust tests fail with `unknown field` on a contract fixture    | A field was renamed on one side of the TS/Rust contract. Regenerate fixtures only after deciding which side is correct.                         |
+| Symptom                                                       | Cause and fix                                                                                                                                                                                     |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cargo` cannot reach the registry, `git`/`npm` work           | Dead local or `git config` proxy. Fix in `~/.cargo/config.toml` or `NO_PROXY` — **not** in the repo. See [section 3](#3-cargo-and-the-network).                                                   |
+| Every file shows as modified after cloning                    | `core.autocrlf=true` with a checkout predating `.gitattributes`; re-checkout (`git rm --cached -r . && git reset --hard`).                                                                        |
+| `pnpm format:check` fails on `__fixtures__` or a story bundle | Those paths are excluded in `.prettierignore`; if the exclusion was lost, `pnpm test` and the bundle script regenerate them anyway.                                                               |
+| `depcheck:arch` says a package produced no modules            | The package's `src/index.ts` is missing or the build has not run. The checker fails rather than passing vacuously.                                                                                |
+| `pnpm -r build` fails on an import that `pnpm test` accepts   | Vitest aliases resolve to `src/`, the build resolves through project references. The import is undeclared — add it to `package.json`.                                                             |
+| Rust tests fail with `unknown field` on a contract fixture    | A field was renamed on one side of the TS/Rust contract. Regenerate fixtures only after deciding which side is correct.                                                                           |
+| `tauri` needs `rustc 1.92` but the pin says 1.87              | A dependency resolved past its MSRV (usually after a `Cargo.lock` reset). Keep the `2.11`-series pins in `[workspace.dependencies]`, or bump `channel` and `rust-version` together in one commit. |
+| `tauri dev` opens a blank window                              | `frontendDist` (`../../ui/dist/web`) is missing: run `pnpm --filter @stackits/ui build:web`. In dev the `beforeDevCommand` starts Vite on port 5183 instead.                                      |
+| Native menu does nothing                                      | The menu is built in Rust and clicks are emitted as `stackits://menu`; a frontend that never calls `onMenuEvent` looks "broken". See [section 9](#9-desktop-shell-tauri-2).                       |
+
+## 9. Desktop shell (Tauri 2)
+
+The Rust application crate is `apps/desktop/src-tauri` (package `stackits-desktop`), a workspace
+member like the four libraries — see ADR 0001 § "Workspace membership" for why. The React tree lives
+in `apps/ui/web/` and is built by Vite; `tsc -b` in `apps/ui` still compiles the package `src/` (the
+headless parts), and `apps/ui/web/tsconfig.json` type-checks the JSX separately.
+
+### Day to day
+
+```bash
+pnpm --filter @stackits/ui dev:web      # Vite only, on http://127.0.0.1:5183
+pnpm --filter @stackits/desktop dev     # tauri dev: builds Rust, runs Vite via beforeDevCommand
+pnpm --filter @stackits/desktop build:app   # production bundle
+```
+
+Three settings have to agree, and a mismatch produces a blank window with no error:
+
+| Setting              | Lives in                    | Value                   |
+| -------------------- | --------------------------- | ----------------------- |
+| `build.devUrl`       | `src-tauri/tauri.conf.json` | `http://localhost:5183` |
+| Vite `server.port`   | `apps/ui/vite.config.ts`    | `5183` (`strictPort`)   |
+| `build.frontendDist` | `src-tauri/tauri.conf.json` | `../../ui/dist/web`     |
+
+`devUrl` uses `localhost` while Vite binds `127.0.0.1`. That is intentional: Tauri parses `devUrl`
+and connects to the host it names, and both resolve to the loopback interface — but if you change one,
+change the other to match.
+
+The built bundle is the input to `frontendDist`, so a release build needs `pnpm -r build &&
+pnpm --filter @stackits/ui build:web` first; the `beforeBuildCommand` in `tauri.conf.json` does
+exactly that, so `pnpm --filter @stackits/desktop build:app` is a single command.
+
+### What the webview may call
+
+`capabilities/main.json` grants `core:default`, `dialog:default`, `fs:default` and an `fs:scope`
+limited to `$APPDATA`, `$APPLOCALDATA` and `$APPCONFIG` (with the WebView2 cache directory denied).
+There is deliberately **no `$HOME` scope**: this story opens and saves through the Rust side, where
+the path comes from a native dialog the user drove, so the webview does not need to read arbitrary
+paths. `apps/desktop/src-tauri/src/lib.rs` has a test that fails if `$HOME` reappears in that file.
+
+### Window state and recents
+
+The window-state plugin writes `.window-state.json` into the **app config** directory (that is the
+plugin's choice, not ours) and the recent-files list is `recent-files.json` in the **app data**
+directory. Both are per-user, outside the repository. On the Rust side, `cargo test -p
+stackits-desktop` covers menu ids, recent-list ordering, path validation, and the `tauri.conf.json`
+window geometry.

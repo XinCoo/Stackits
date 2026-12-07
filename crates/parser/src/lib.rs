@@ -487,8 +487,10 @@ pub fn scan(source: &str) -> Result<(Vec<ElementFrame>, Vec<Violation>), ParseEr
 #[cfg(test)]
 mod tests {
     // Tests unwrap freely: a panic here is the failure report, and threading `Result` through
-    // every assertion would hide which invariant actually broke.
-    #![allow(clippy::expect_used, clippy::unwrap_used)]
+    // every assertion would hide which invariant actually broke. `float_cmp` is allowed because
+    // the parser reads literals out of a document (`viewBox="0 0 100 50"`); comparing the parsed
+    // value to the written one exactly is the point, and an epsilon would mask a scale mix-up.
+    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::float_cmp)]
 
     use super::*;
 

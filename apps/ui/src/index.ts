@@ -5,3 +5,4 @@
  */
 
 export * from "./boot.js";
+export * from "./tauri-bridge.js";

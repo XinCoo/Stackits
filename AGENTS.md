@@ -79,6 +79,8 @@ E. CLI参数解析：--key=value 与 --key value 都支持；未知参数、缺�
 | S0-1.3      | 跨语言契约层（zod ⇄ serde、双向 fixtures、错误码 parity、IPC 编码占位） | `39a9f43` |
 | S0-7.1      | B1–B5 可复现基准集（生成器 + 节点统计 + manifest）                      | `5c5fa0c` |
 | S0-7.1-docs | `docs/dev-setup.md` 与 cargo 网络策略                                   | `44403fd` |
+| S0-1.2      | shared-types 骨架：document/matrix/renderer/commands + 别名桥（ADR 0004） | `7a897c8` |
+| S0-2.1      | Tauri 2 壳：第五个 workspace 成员、菜单/对话框/最近文件/窗口状态         | `b3ce3fa` |
 
 ### 3.2 规则落点（改代码前先看这里）
 
@@ -93,6 +95,7 @@ E. CLI参数解析：--key=value 与 --key value 都支持；未知参数、缺�
 | 11 契约唯一源      | `packages/shared-types/src/contracts/{parse,ipc,error-codes,encoding,index}.ts` ⇄ `crates/parser/src/{contracts,error_codes}.rs`                                                       | 双向 fixtures：`__fixtures__/rust/`、`__fixtures__/ts/`               |
 | 12 稳定错误码      | `packages/shared-types/src/contracts/error-codes.ts`（`ERROR_CODES`）⇄ `crates/parser/src/error_codes.rs`                                                                              | `packages/shared-types/test/error-codes-parity.test.ts`               |
 | 13 边界需证据      | 新增跨语言边界的 Story 必附契约测试 + 性能数据                                                                                                                                         | Story 自检表                                                          |
+| IPC 边界（S0-2.1）    | 宿主命令 `apps/desktop/src-tauri/src/{errors,commands,events}.rs` ⇄ 前端桥 `apps/ui/src/tauri-bridge.ts`；错误一律 `stackits_parser::contracts::AppError`，不另造错误类型 | `apps/ui/test/tauri-bridge.test.ts`（命令名与菜单 action 双向对齐）    |
 
 ### 3.3 门禁清单（收尾必跑）
 
@@ -113,16 +116,16 @@ cargo test --workspace
 
 | V2.2 要求                                             | 现状                                                                                                                                                             | 计划落点                                           |
 | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| `rust-toolchain.toml` 钉 1.87.0                       | **不存在**；仅根 `Cargo.toml` 有 `rust-version = "1.87"`                                                                                                         | S0-2.1 / S0-8.1                                    |
+| `rust-toolchain.toml` 钉 1.87.0                       | **已落地**：根 `rust-toolchain.toml` `channel = "1.87.0"`，`rustup show active-toolchain` 显示 `(overridden by 'D:\DSH\Stackits\rust-toolchain.toml')`；根 `Cargo.toml` 的 `rust-version` 同步为 1.87 | 已完成（S0-2.1）                                   |
 | `.nvmrc`                                              | **不存在**；Node 版本只由 `engines.node: ">=22 <25"` 约束                                                                                                        | S0-8.1（CI 骨架）                                  |
-| `ADR 0003`（命名空间归一化）                          | **已补写**：`docs/adr/0003-namespace-localname.md`                                                                                                               | 已完成（本次）                                     |
-| 包级 tsconfig 显式声明 `lib`/`types`                  | 仅 `packages/shared-types/tsconfig.json` 声明（`["ES2023","DOM"]` + `["node"]`）；`apps/*`、`core`、`renderer`、`services` 继承基座 `lib:["ES2023"]`、`types:[]` | 触及 DOM/Node API 的包在对应 Story 内补            |
+| `ADR 0003`（命名空间归一化）                          | **已补写**：`docs/adr/0003-namespace-localname.md`                                                                                                               | 已完成                                           |
+| 包级 tsconfig 显式声明 `lib`/`types`                  | `packages/shared-types` 与 `apps/ui/web` 已声明（`lib` + `types`）；`apps/desktop`、`core`、`renderer`、`services` 仍继承基座 `lib:["ES2023"]`、`types:[]`（尚未触及 DOM/Node API） | 触及 DOM/Node API 的包在对应 Story 内补            |
 | PDF = printpdf                                        | 尚未引入任何 PDF 依赖（S0-1.1 文档里的 pdf-lib 说法作废）                                                                                                        | M5 导出 Story                                      |
 | geom(kurbo) / font(allsorts) / license(ed25519-dalek) | 三个 crate 的 `[dependencies]` 为空，属"占位"                                                                                                                    | M3 路径编辑 / M5 字体 / M6 许可                    |
 | Konva 依赖                                            | `packages/renderer` 只依赖 `@stackits/shared-types`，尚无 konva                                                                                                  | S0-5.2                                             |
-| React 18 + Vite + Zustand                             | `apps/ui` 无运行时依赖（仅 workspace 包）                                                                                                                        | S0-3.1                                             |
-| Tauri 2 壳                                            | `apps/desktop` 是占位包，**无 `src-tauri`**；workspace 成员只有四个 crate                                                                                        | S0-2.1（届时在 ADR 0001 追加"workspace 成员演进"） |
-| `apps/desktop/src-tauri` 作为第五个 workspace 成员    | 未加入                                                                                                                                                           | S0-2.1                                             |
+| React 18 + Vite + Zustand                             | React 18.3.1 + Vite 8.4.1 已接入（`apps/ui/web` + `vite.config.ts`）；**Zustand 尚无**                                                                            | S0-3.1（状态层）                                   |
+| Tauri 2 壳                                            | **已落地**：`apps/desktop/src-tauri`（窗口/菜单/对话框/最近文件/窗口状态）；菜单点击是事件而非命令                                                                 | 已完成（S0-2.1）                                   |
+| `apps/desktop/src-tauri` 作为第五个 workspace 成员    | **已加入**：`members` 五项；ADR 0001 追加 "Workspace membership (amended by S0-2.1)"                                                                              | 已完成（S0-2.1）                                   |
 
 ### 3.5 两条已确认的工程决策（勿再反问）
 

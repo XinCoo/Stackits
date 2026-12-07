@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-capability",
+  "description": "Permissions for the main Stackits editor window. The set is deliberately narrow: this story opens and saves files through the Rust dialog plugin (the user's own choice of path arrives as a trusted argument), so the webview needs no filesystem scope of its own beyond the app-specific directories.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "dialog:default",
+    "fs:default",
+    {
+      "identifier": "fs:scope",
+      "allow": ["$APPDATA/**", "$APPLOCALDATA/**", "$APPCONFIG/**"],
+      "deny": ["$APPLOCALDATA/EBWebView/**"]
+    }
+  ]
+}

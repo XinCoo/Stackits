@@ -350,6 +350,12 @@ fn times_advance(ch: char) -> AdvanceWidth {
 
 #[cfg(test)]
 mod tests {
+    // Metrics are compared with `assert_eq!` against literals on purpose: the AFM table is a
+    // lookup, not a computation, so an "approximate" comparison would hide the very drift the
+    // table test exists to catch. `expect_used`/`unwrap_used` are allowed for the same reason as
+    // in the other crates: a panic in a test is the failure report.
+    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::float_cmp)]
+
     use super::*;
 
     fn style(face: Face, size_pt: f64) -> TextStyle {

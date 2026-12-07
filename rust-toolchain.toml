@@ -1,0 +1,19 @@
+# Pins the Rust toolchain for every contributor and for CI (V2.2 工具链 requirement).
+#
+# Why pin at all: `rust-version` in Cargo.toml is only a *declaration* — cargo checks it and then
+# compiles with whatever rustc is on PATH. A pinned toolchain makes "compiles on my machine" mean
+# the same thing everywhere, and it is what lets the MSRV-aware dependency choices below
+# (Tauri 2.11.x rather than 2.13.x) stay valid.
+#
+# Why 1.87.0 specifically: it is the first stable release that carries every std API the crates
+# already use (`u64::is_multiple_of`), and it keeps `[workspace.lints]` priority ordering and the
+# Tauri 2.11 series' MSRV (1.77.2) comfortably satisfied.
+#
+# Upgrading: bump `channel` here and `rust-version` in Cargo.toml in the same commit, then run the
+# full gate list — a toolchain bump that is not accompanied by a gate run is not a bump, it is a
+# guess.
+[toolchain]
+channel = "1.87.0"
+components = ["rustfmt", "clippy"]
+# `minimal` covers rustc/cargo/std; rust-src and the docs are not needed to build or test.
+profile = "minimal"
