@@ -81,6 +81,8 @@ E. CLI参数解析：--key=value 与 --key value 都支持；未知参数、缺�
 | S0-7.1-docs | `docs/dev-setup.md` 与 cargo 网络策略                                   | `44403fd` |
 | S0-1.2      | shared-types 骨架：document/matrix/renderer/commands + 别名桥（ADR 0004） | `7a897c8` |
 | S0-2.1      | Tauri 2 壳：第五个 workspace 成员、菜单/对话框/最近文件/窗口状态         | `7cde25e` |
+| S0-1.4-A    | 契约上提：新建 `stackits-contracts`，parser 保留 `pub use` 转发           | `6c4b010` |
+| S0-1.4-B    | geom(kurbo)/font(allsorts) 骨架 + `geom_ping`/`font_ping` 宿主可达性探针   | `07cf14c` |
 
 ### 3.2 规则落点（改代码前先看这里）
 
@@ -92,10 +94,11 @@ E. CLI参数解析：--key=value 与 --key value 都支持；未知参数、缺�
 | 6 安全过滤         | `crates/parser/src/lib.rs`（`is_forbidden_element`/`is_url_attribute`/`is_event_attribute`）                                                                                           | `packages/services/test/policy-parity.test.ts` 与 Rust 常量交叉校验   |
 | 8 不阻塞 UI        | `crates/parser/src/lib.rs`（`SvgStream::next_batch`，`DEFAULT_BATCH_BUDGET = 4096`）                                                                                                   | 基准集 `pnpm bench:gate`                                              |
 | 10 许可证          | 根 `package.json` `license: MIT OR Apache-2.0`；新依赖须在 Story 内声明理由                                                                                                            | 人工核对 + PR 说明                                                    |
-| 11 契约唯一源      | `packages/shared-types/src/contracts/{parse,ipc,error-codes,encoding,index}.ts` ⇄ `crates/parser/src/{contracts,error_codes}.rs`                                                       | 双向 fixtures：`__fixtures__/rust/`、`__fixtures__/ts/`               |
-| 12 稳定错误码      | `packages/shared-types/src/contracts/error-codes.ts`（`ERROR_CODES`）⇄ `crates/parser/src/error_codes.rs`                                                                              | `packages/shared-types/test/error-codes-parity.test.ts`               |
+| 11 契约唯一源      | **IPC 信封**（`AppError`/`Encoding`/`TransferMode`/`IpcRequest`/`IpcResponse`）在 `crates/contracts/src/lib.rs`；**parse 域**（`ParseOptions`/`FlatAst`/`FlatNode` 等）在 `packages/shared-types/src/contracts/{parse,encoding,index}.ts` ⇄ `crates/parser/src/contracts.rs`；错误码见第 12 行。parser 用 `pub use stackits_contracts::*` 保持旧路径可用（ADR 0005） | 双向 fixtures：`__fixtures__/rust/`、`__fixtures__/ts/`；`crates/parser/tests/contract_path_compat.rs` |
+| 12 稳定错误码      | `packages/shared-types/src/contracts/error-codes.ts`（`ERROR_CODES`）⇄ `crates/contracts/src/error_codes.rs`（唯一 Rust 定义，parser 不自行声明）                                       | `packages/shared-types/test/error-codes-parity.test.ts`               |
 | 13 边界需证据      | 新增跨语言边界的 Story 必附契约测试 + 性能数据                                                                                                                                         | Story 自检表                                                          |
-| IPC 边界（S0-2.1）    | 宿主命令 `apps/desktop/src-tauri/src/{errors,commands,events}.rs` ⇄ 前端桥 `apps/ui/src/tauri-bridge.ts`；错误一律 `stackits_parser::contracts::AppError`，不另造错误类型 | `apps/ui/test/tauri-bridge.test.ts`（命令名与菜单 action 双向对齐）    |
+| IPC 边界（S0-2.1）    | 宿主命令 `apps/desktop/src-tauri/src/{errors,commands,events}.rs` ⇄ 前端桥 `apps/ui/src/tauri-bridge.ts`；错误一律 `stackits_contracts::AppError`（经 `stackits_parser::contracts` 同名转发），不另造错误类型 | `apps/ui/test/tauri-bridge.test.ts`（命令名与菜单 action 双向对齐）    |
+| 只经宿主可达（S0-1.4） | `geom_ping`/`font_ping` 命令 ⇄ `tauri-bridge.ts` 封装 ⇄ `App.tsx` 挂载调用；新增 crate 若编译通过但不可调用即视为死代码 | `cargo metadata --no-deps`（members 6 / default 5）+ `pnpm test`      |
 
 ### 3.3 门禁清单（收尾必跑）
 
@@ -121,11 +124,11 @@ cargo test --workspace
 | `ADR 0003`（命名空间归一化）                          | **已补写**：`docs/adr/0003-namespace-localname.md`                                                                                                               | 已完成                                           |
 | 包级 tsconfig 显式声明 `lib`/`types`                  | `packages/shared-types` 与 `apps/ui/web` 已声明（`lib` + `types`）；`apps/desktop`、`core`、`renderer`、`services` 仍继承基座 `lib:["ES2023"]`、`types:[]`（尚未触及 DOM/Node API） | 触及 DOM/Node API 的包在对应 Story 内补            |
 | PDF = printpdf                                        | 尚未引入任何 PDF 依赖（S0-1.1 文档里的 pdf-lib 说法作废）                                                                                                        | M5 导出 Story                                      |
-| geom(kurbo) / font(allsorts) / license(ed25519-dalek) | 三个 crate 的 `[dependencies]` 为空，属"占位"                                                                                                                    | M3 路径编辑 / M5 字体 / M6 许可                    |
+| geom(kurbo) / font(allsorts) / license(ed25519-dalek) | geom 已接 kurbo 0.13、font 已接 allsorts 0.17（`flate2_rust` 特性）；license 仍是空 `[dependencies]` | license 待 M6 许可 Story                           |
 | Konva 依赖                                            | `packages/renderer` 只依赖 `@stackits/shared-types`，尚无 konva                                                                                                  | S0-5.2                                             |
 | React 18 + Vite + Zustand                             | React 18.3.1 + Vite 8.4.1 已接入（`apps/ui/web` + `vite.config.ts`）；**Zustand 尚无**                                                                            | S0-3.1（状态层）                                   |
 | Tauri 2 壳                                            | **已落地**：`apps/desktop/src-tauri`（窗口/菜单/对话框/最近文件/窗口状态）；菜单点击是事件而非命令                                                                 | 已完成（S0-2.1）                                   |
-| `apps/desktop/src-tauri` 作为第五个 workspace 成员    | **已加入**：`members` 五项；ADR 0001 追加 "Workspace membership (amended by S0-2.1)"                                                                              | 已完成（S0-2.1）                                   |
+| `apps/desktop/src-tauri` 作为 workspace 成员           | **已加入**：`members` 六项（含 `crates/contracts`），`default-members` 五项（不含桌面壳）；ADR 0001 追加两次演进（S0-2.1：4→5；S0-1.4：5→6）                            | 已完成（S0-1.4）                                   |
 
 ### 3.5 四条已确认的工程决策（勿再反问）
 
