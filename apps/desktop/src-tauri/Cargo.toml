@@ -38,5 +38,11 @@ stackits-parser = { workspace = true }
 stackits-geom = { workspace = true }
 stackits-font = { workspace = true }
 
+[dev-dependencies]
+# S0-1.4 (AC3): `tauri`'s `test` feature ships `MockRuntime`, which lets `tests/probes_ipc.rs` push
+# a real `InvokeRequest` through the real dispatcher without opening a window. It is a
+# dev-dependency so the feature never reaches the shipped binary.
+tauri = { workspace = true, features = ["test"] }
+
 [lints]
 workspace = true

@@ -55,12 +55,16 @@ const GROUPS = [
   {
     title: "5. Part B — 宿主可达性（Tauri 命令 + 前端桥 + 挂载调用）",
     blurb:
-      "geom_ping / font_ping 注册进 generate_handler!，tauri-bridge 加封装，App.tsx 挂载时调用一次并打印。" +
-      "编译通过但调不通的 crate 等同死代码，这一层就是 AC3 的证据来源。",
+      "geom_ping / font_ping 注册进 generate_handler!，tauri-bridge 加封装，App.tsx 挂载时调用一次并打印；" +
+      "probes_ipc.rs 把同一个 InvokeRequest 送进真实分发器，并附一条“未注册命令必须失败”的反向对照。" +
+      "compile 通过但调不通的 crate 等同死代码，这一层就是 AC3 的证据来源。",
     files: [
       "apps/desktop/src-tauri/Cargo.toml",
+      "apps/desktop/src-tauri/build.rs",
+      "apps/desktop/src-tauri/tests/test-manifest.xml",
       "apps/desktop/src-tauri/src/commands.rs",
       "apps/desktop/src-tauri/src/lib.rs",
+      "apps/desktop/src-tauri/tests/probes_ipc.rs",
       "apps/ui/src/tauri-bridge.ts",
       "apps/ui/test/tauri-bridge.test.ts",
       "apps/ui/web/App.tsx",

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+  Application manifest for the crate's *test* binaries.
+
+  Why this file exists: `tauri` links against `TaskDialogIndirect`, which only exists in
+  comctl32 **v6** — the version Windows activates solely when the executable carries a
+  side-by-side manifest requesting `Microsoft.Windows.Common-Controls` 6.0.0.0.
+
+  `cargo`/`rustc` embed that manifest into the app binary (tauri's build script), but NOT
+  into `target/debug/deps/*.exe` test binaries. Without it the loader resolves the import
+  against comctl32 v5 in System32, finds no `TaskDialogIndirect` export, and kills the
+  process with STATUS_ENTRYPOINT_NOT_FOUND (0xC0000139) *before* `main` runs — no test
+  body ever executes. `build.rs` therefore passes /MANIFEST:EMBED and this file as
+  /MANIFESTINPUT for test targets only (`cargo:rustc-link-arg-tests`), leaving the
+  application binary's own manifest untouched.
+-->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity
+    type="win32"
+    name="Stackits.Desktop.Tests"
+    version="1.0.0.0"
+    processorArchitecture="*"
+  />
+  <description>Stackits desktop crate test binaries</description>
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity
+        type="win32"
+        name="Microsoft.Windows.Common-Controls"
+        version="6.0.0.0"
+        processorArchitecture="*"
+        publicKeyToken="6595b64144ccf1df"
+        language="*"
+      />
+    </dependentAssembly>
+  </dependency>
+</assembly>

@@ -2384,11 +2384,11 @@ mod tests {
 
 ## 5. Part B — 宿主可达性（Tauri 命令 + 前端桥 + 挂载调用）
 
-geom_ping / font_ping 注册进 generate_handler!，tauri-bridge 加封装，App.tsx 挂载时调用一次并打印。编译通过但调不通的 crate 等同死代码，这一层就是 AC3 的证据来源。
+geom_ping / font_ping 注册进 generate_handler!，tauri-bridge 加封装，App.tsx 挂载时调用一次并打印；probes_ipc.rs 把同一个 InvokeRequest 送进真实分发器，并附一条“未注册命令必须失败”的反向对照。compile 通过但调不通的 crate 等同死代码，这一层就是 AC3 的证据来源。
 
 ### `apps/desktop/src-tauri/Cargo.toml`
 
-<sub>43 行</sub>
+<sub>49 行</sub>
 
 ```toml
 [package]
@@ -2431,8 +2431,102 @@ stackits-parser = { workspace = true }
 stackits-geom = { workspace = true }
 stackits-font = { workspace = true }
 
+[dev-dependencies]
+# S0-1.4 (AC3): `tauri`'s `test` feature ships `MockRuntime`, which lets `tests/probes_ipc.rs` push
+# a real `InvokeRequest` through the real dispatcher without opening a window. It is a
+# dev-dependency so the feature never reaches the shipped binary.
+tauri = { workspace = true, features = ["test"] }
+
 [lints]
 workspace = true
+```
+
+### `apps/desktop/src-tauri/build.rs`
+
+<sub>38 行</sub>
+
+```rust
+//! Build script for the Stackits desktop shell.
+//!
+//! `tauri_build::build()` reads `tauri.conf.json`, embeds the icon set as a Windows resource,
+//! generates the permission schemas referenced by `capabilities/main.json`, and writes the
+//! `tauri::generate_context!` inputs. Without it the crate fails to link on Windows with a missing
+//! `icon.ico` error and the capability schema path does not exist.
+
+fn main() {
+    tauri_build::build();
+    embed_common_controls_manifest_in_test_binaries();
+}
+
+/// Embed the Common-Controls v6 side-by-side manifest into this crate's **test** binaries.
+///
+/// `tauri` imports `TaskDialogIndirect` from `comctl32.dll`. That export exists only in the
+/// Common-Controls *v6* assembly, which Windows activates when the executable carries a manifest
+/// requesting `Microsoft.Windows.Common-Controls` 6.0.0.0. `tauri_build::build()` embeds such a
+/// manifest into the application binary, but nothing does the same for `target/debug/deps/*.exe`
+/// test binaries, so every `cargo test` executable that touches `tauri` died during load with
+/// STATUS_ENTRYPOINT_NOT_FOUND (0xC0000139) before `main` ran.
+///
+/// The linker directive is scoped to test targets, so the application binary keeps the manifest
+/// its build script produced.
+fn embed_common_controls_manifest_in_test_binaries() {
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target_os != "windows" {
+        return;
+    }
+
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/test-manifest.xml");
+    println!("cargo:rerun-if-changed={}", manifest.display());
+    println!("cargo:rustc-link-arg-tests=/MANIFEST:EMBED");
+    println!(
+        "cargo:rustc-link-arg-tests=/MANIFESTINPUT:{}",
+        manifest.display()
+    );
+}
+```
+
+### `apps/desktop/src-tauri/tests/test-manifest.xml`
+
+<sub>38 行</sub>
+
+```
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+  Application manifest for the crate's *test* binaries.
+
+  Why this file exists: `tauri` links against `TaskDialogIndirect`, which only exists in
+  comctl32 **v6** — the version Windows activates solely when the executable carries a
+  side-by-side manifest requesting `Microsoft.Windows.Common-Controls` 6.0.0.0.
+
+  `cargo`/`rustc` embed that manifest into the app binary (tauri's build script), but NOT
+  into `target/debug/deps/*.exe` test binaries. Without it the loader resolves the import
+  against comctl32 v5 in System32, finds no `TaskDialogIndirect` export, and kills the
+  process with STATUS_ENTRYPOINT_NOT_FOUND (0xC0000139) *before* `main` runs — no test
+  body ever executes. `build.rs` therefore passes /MANIFEST:EMBED and this file as
+  /MANIFESTINPUT for test targets only (`cargo:rustc-link-arg-tests`), leaving the
+  application binary's own manifest untouched.
+-->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity
+    type="win32"
+    name="Stackits.Desktop.Tests"
+    version="1.0.0.0"
+    processorArchitecture="*"
+  />
+  <description>Stackits desktop crate test binaries</description>
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity
+        type="win32"
+        name="Microsoft.Windows.Common-Controls"
+        version="6.0.0.0"
+        processorArchitecture="*"
+        publicKeyToken="6595b64144ccf1df"
+        language="*"
+      />
+    </dependentAssembly>
+  </dependency>
+</assembly>
 ```
 
 ### `apps/desktop/src-tauri/src/commands.rs`
@@ -3171,6 +3265,125 @@ mod tests {
             );
         }
     }
+}
+```
+
+### `apps/desktop/src-tauri/tests/probes_ipc.rs`
+
+<sub>113 行</sub>
+
+```rust
+//! IPC-level proof that the S0-1.4 probes are reachable from a webview (AC3).
+//!
+//! The unit tests in `commands.rs` call `geom_ping()` / `font_ping()` as plain Rust functions, and
+//! `apps/ui/test/tauri-bridge.test.ts` checks that the frontend invokes names the host registers.
+//! Neither of those proves the two halves *meet*: a command can be registered under one name and
+//! invoked under another, and both suites stay green. This test closes that gap by sending the same
+//! `InvokeRequest` the webview sends, through Tauri's own dispatcher (`tauri::test::mock_builder` +
+//! `get_ipc_response`), and asserting the string that comes back.
+//!
+//! Two details keep the test honest:
+//!
+//! * It registers the commands through the same `tauri::generate_handler!` macro the shell uses, so
+//!   a command that stops being a `#[tauri::command]` fails to compile here rather than at runtime.
+//! * It also invokes a name that is *not* registered and asserts the failure. Without that control
+//!   the test would still pass if the harness returned a canned response for any command name,
+//!   which is exactly the "both sides empty, so it matches" failure the project's 防错自检 D warns
+//!   about.
+
+// The whole file is test scaffolding: every `expect` here converts a broken harness into a loud
+// failure instead of a silent skip, so panicking is the intended behaviour.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use tauri::http::HeaderMap;
+use tauri::ipc::CallbackFn;
+use tauri::test::{mock_builder, mock_context, noop_assets, INVOKE_KEY};
+use tauri::webview::InvokeRequest;
+use tauri::{WebviewUrl, WebviewWindowBuilder};
+
+use stackits_desktop_lib::commands;
+
+/// Build a mock app whose IPC handler registers the two probes, plus a webview to invoke them from.
+///
+/// @returns The webview handle the requests are dispatched through.
+fn probe_webview() -> tauri::WebviewWindow<tauri::test::MockRuntime> {
+    let app = mock_builder()
+        .invoke_handler(tauri::generate_handler![
+            commands::geom_ping,
+            commands::font_ping
+        ])
+        .build(mock_context(noop_assets()))
+        .expect("the mock app should build");
+
+    WebviewWindowBuilder::new(&app, "main", WebviewUrl::default())
+        .build()
+        .expect("the mock webview should build")
+}
+
+/// Dispatch one IPC request the way the frontend does.
+///
+/// @param webview - The mock webview to send the request through.
+/// @param cmd - Command name exactly as `apps/ui/src/tauri-bridge.ts` spells it.
+/// @returns The deserialized success payload, or the error value Tauri produced.
+fn invoke(
+    webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+    cmd: &str,
+) -> Result<String, serde_json::Value> {
+    tauri::test::get_ipc_response(
+        webview,
+        InvokeRequest {
+            cmd: cmd.to_owned(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: "http://tauri.localhost"
+                .parse()
+                .expect("the mock origin should be a valid URL"),
+            body: tauri::ipc::InvokeBody::default(),
+            headers: HeaderMap::default(),
+            invoke_key: INVOKE_KEY.to_owned(),
+        },
+    )
+    .map(|body| {
+        body.deserialize::<String>()
+            .expect("geom_ping and font_ping both return String")
+    })
+}
+
+#[test]
+fn geom_ping_is_reachable_over_ipc_with_the_bridge_command_name() {
+    let webview = probe_webview();
+    let text = invoke(&webview, "geom_ping").expect("geom_ping should answer");
+
+    // The command name above is the literal from tauri-bridge.ts, so a rename on either side of the
+    // boundary fails here. The payload is checked loosely on purpose: the numbers are already
+    // pinned by the unit test, and this test is about reachability.
+    assert!(text.starts_with("stackits-geom ok:"), "got {text}");
+    assert!(text.contains("identity=[1 0 0 1 0 0]"), "got {text}");
+}
+
+#[test]
+fn font_ping_is_reachable_over_ipc_with_the_bridge_command_name() {
+    let webview = probe_webview();
+    let text = invoke(&webview, "font_ping").expect("font_ping should answer");
+
+    assert!(text.starts_with("stackits-font ok:"), "got {text}");
+    assert!(text.contains("has_glyph(empty, 'A')=false"), "got {text}");
+    // Rule 12: the failure is reported by stable code, never by message text.
+    assert!(text.contains("err(IPC_INVALID_ARG)"), "got {text}");
+}
+
+#[test]
+fn an_unregistered_command_fails_so_the_harness_is_not_answering_everything() {
+    let webview = probe_webview();
+    let error = invoke(&webview, "not_a_registered_command")
+        .expect_err("an unregistered command must not return a payload");
+
+    // Tauri answers `Command not found`; the exact text is the runtime's, so only its presence is
+    // asserted — the point is that the dispatcher really looked the command up.
+    assert!(
+        !error.is_null(),
+        "the failure should carry a diagnostic, got {error}"
+    );
 }
 ```
 
@@ -4412,4 +4625,4 @@ site has been repointed; until then they are the migration, not a second definit
 
 ---
 
-**合计 20 个文件，4258 行。**
+**合计 23 个文件，4453 行。**
