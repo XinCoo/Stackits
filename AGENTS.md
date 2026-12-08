@@ -127,10 +127,12 @@ cargo test --workspace
 | Tauri 2 壳                                            | **已落地**：`apps/desktop/src-tauri`（窗口/菜单/对话框/最近文件/窗口状态）；菜单点击是事件而非命令                                                                 | 已完成（S0-2.1）                                   |
 | `apps/desktop/src-tauri` 作为第五个 workspace 成员    | **已加入**：`members` 五项；ADR 0001 追加 "Workspace membership (amended by S0-2.1)"                                                                              | 已完成（S0-2.1）                                   |
 
-### 3.5 两条已确认的工程决策（勿再反问）
+### 3.5 四条已确认的工程决策（勿再反问）
 
 - **cargo 网络策略**：仓库内 `.cargo/config.toml` 只放机器无关项（当前仅 `[net] retry = 3`）；代理/`NO_PROXY`/`offline` 一律放**用户级** `~/.cargo/config.toml` 或 shell 环境，CI 显式设 `CARGO_NET_RETRY`。理由与操作见 `docs/dev-setup.md` §3。
 - **大文件策略**：B1–B5 基准 SVG 一律不入库（由固定种子重生成），`benchmarks/files/manifest.json` 入库以便漂移可审；真实样本将来放 `benchmarks/files/real/` 并走 Git LFS（`.gitattributes` 预留了注释掉的 LFS 规则）。
+- **MVP 平台范围**：MVP 仅支持 Windows；macOS 不在 MVP 范围内（用户 2026-12-08 明确“mvp不做mac”）。因此 S0-2.1 的 AC1 只按 Windows 实测验收，不补 macOS CI job，也不把 macOS 列为“待验证”的未决项；macOS 支持留到 MVP 之后评估。
+- **桌面壳窗口状态目录**：维持 `tauri-plugin-window-state` 的 **app config** 目录写入（用户 2026-12-08 选择“维持插件 config dir + 记录差异”）；Story 原文“app data dir”措辞与插件实际行为的差异已在 `docs/dev-setup.md` §9 记录，不再改 `with_filename` / 自写盘。
 
 ### 3.6 已知验证缺口（已实证，不是推测；修复需在对应 Story 内补测）
 
