@@ -99,3 +99,22 @@ and a test, not with a local hack.**
   or on a key present with an **empty** value (`<rect width="" />`). Both return `None` /
   `Some("")` respectively and both are the kind of thing 防错自检 C asks for. Tracked in
   `AGENTS.md` §3.6 as an open verification gap rather than claimed as covered.
+
+## Attribute namespace flattening (amended by S0-2.1)
+
+S0-2.1 revisited the `xlink:href` vs `href` decision while wiring the desktop shell. The ruling is
+**unchanged**: the parser flattens both to the local name `href`, and the security policy treats them
+identically. No prefix distinction was introduced in the Tauri command layer either — the shell only
+sees paths chosen through the native dialog, so it never carries an SVG attribute across the IPC
+boundary.
+
+The trade-off is restated here because the desktop shell is the first consumer outside the parser:
+
+- **Kept:** one `href` key, one policy branch, prefix-independent security (防错自检 B). The
+  `xlink` prefix is bound by `xmlns:xlink`, which can be redefined per element; flattening avoids
+  carrying a namespace-binding table into the document model.
+- **Given up:** byte-for-byte round-trip of an author's prefixes. S0-2.1 does not export SVG, so
+  nothing is lost yet. The M1 import/export story must not silently reintroduce the distinction.
+- **Reopen condition (unchanged):** a feature that genuinely needs the original prefixes — e.g.
+  "keep the SVG byte-identical" export — updates this ADR and adds a test first. A local hack in a
+  command or adapter is not sufficient.

@@ -12,6 +12,19 @@ members = [
     "crates/license",
     "apps/desktop/src-tauri",
 ]
+# S0-2.1: `default-members` keeps the four reusable libraries as the *default* selection for bare
+# `cargo test` / `cargo clippy` / `cargo build`. Adding the Tauri crate to `members` (above) puts it
+# in one lockfile and one target directory, but the app crate pulls in the whole webview tree, so a
+# routine `cargo test` on a library change must not compile it. `cargo metadata --no-deps` reports
+# these four under `workspace_default_members`. Note that an explicit `--workspace` selects *all*
+# members and therefore still includes the app crate: that flag overrides `default-members` by
+# Cargo's design, and `cargo build --workspace` (AC5) is exactly the deliberate full-build path.
+default-members = [
+    "crates/parser",
+    "crates/geom",
+    "crates/font",
+    "crates/license",
+]
 # S0-1.1 pinned this to exactly four crates so that `cargo build --workspace` could not silently
 # grow. S0-2.1 restores the deferred Tauri host, and it is a member on purpose: one lockfile, one
 # `target/` directory shared by every crate, and `cargo clippy --workspace` covering the app crate
@@ -54,6 +67,7 @@ tauri-plugin-single-instance = "2.4"
 tauri-plugin-dialog = "2.7"
 tauri-plugin-fs = "2.5"
 tauri-plugin-window-state = "2.4"
+tauri-plugin-store = "2.4"
 # Lint policy shared by every crate. Crates opt in with `[lints] workspace = true`.
 # Warnings here are CI-visible; only correctness-level lints are denied so that a new
 # pedantic suggestion in a future clippy release cannot turn the build red on its own.

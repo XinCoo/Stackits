@@ -27,8 +27,8 @@ import type { ReactElement } from "react";
 import { HeadlessBackend } from "@stackits/renderer";
 import {
   bootEditor,
+  getRecentFiles,
   isDesktopHost,
-  listRecentFiles,
   onMenuEvent,
   pickOpenFile,
   pickSaveFile,
@@ -37,6 +37,7 @@ import {
   toAppError,
   type EditorSession,
   type MenuEventPayload,
+  type RecentFile,
 } from "@stackits/ui";
 
 /** Host element the renderer mounts into. */
@@ -50,7 +51,7 @@ interface StatusLine {
 
 /** The placeholder shell. */
 export function App(): ReactElement {
-  const [recents, setRecents] = useState<readonly string[]>([]);
+  const [recents, setRecents] = useState<readonly RecentFile[]>([]);
   const [status, setStatus] = useState<StatusLine>({
     tone: "info",
     text: isDesktopHost() ? "Ready" : "Running outside Tauri — host features are inert",
@@ -88,7 +89,7 @@ export function App(): ReactElement {
       console.info("[stackits] open", picked.path, `(${picked.extension})`);
       setOpenedPath(picked.path);
       setStatus({ tone: "info", text: `Opened ${picked.path}` });
-      setRecents(await listRecentFiles());
+      setRecents(await getRecentFiles());
     } catch (error) {
       const appError = toAppError(error);
       console.error("[stackits] open failed", appError.code, appError.message);
@@ -196,10 +197,14 @@ export function App(): ReactElement {
             <p className="shell__muted">No recent files</p>
           ) : (
             <ul>
-              {recents.map((path) => (
-                <li key={path}>
-                  <button type="button" onClick={() => void openRecent(path)} title={path}>
-                    {path}
+              {recents.map((entry) => (
+                <li key={entry.path}>
+                  <button
+                    type="button"
+                    onClick={() => void openRecent(entry.path)}
+                    title={entry.path}
+                  >
+                    {entry.name}
                   </button>
                 </li>
               ))}

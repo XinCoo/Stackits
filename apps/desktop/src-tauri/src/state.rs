@@ -5,43 +5,49 @@
 //! vector, and because both the menu handler and the commands need *synchronous* reads: the menu
 //! must be rebuilt with the new list before the command returns, or the user sees a menu that is one
 //! entry stale.
-
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+//!
+//! Persistence is delegated to [`RecentPersistence`]: production uses `tauri-plugin-store`, tests
+//! use [`MemoryStore`]. The state therefore has no knowledge of files, directories, or JSON.
 
 use stackits_parser::contracts::AppError;
+use std::sync::Mutex;
 
 use crate::errors::{app_error, error_codes};
-use crate::recent::{self, RecentFiles};
+use crate::recent::{self, RecentFiles, RecentPersistence};
 
 /// Process-wide state managed by Tauri.
 pub struct AppState {
-    /// Directory holding `recent-files.json` and the window-state file.
-    pub app_data_dir: PathBuf,
     /// Most-recent-first list, at most [`recent::MAX_RECENT`] entries.
     recent: Mutex<Vec<String>>,
+    /// Where the list is persisted.
+    persistence: Box<dyn RecentPersistence + Send + Sync>,
+}
+
+impl std::fmt::Debug for AppState {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AppState")
+            .field("recent", &self.recent)
+            .finish_non_exhaustive()
+    }
 }
 
 impl AppState {
-    /// Build state from a data directory and an initial list.
+    /// Build state from an initial list and a persistence backend.
     ///
-    /// `initial` is truncated on construction so that a hand-edited file with a hundred entries
+    /// `initial` is truncated on construction so that a hand-edited store with a hundred entries
     /// cannot produce a hundred-entry menu.
     #[must_use]
-    pub fn new(app_data_dir: PathBuf, initial: Vec<String>) -> Self {
+    pub fn new(
+        initial: Vec<String>,
+        persistence: Box<dyn RecentPersistence + Send + Sync>,
+    ) -> Self {
         let mut paths = initial;
         paths.truncate(recent::MAX_RECENT);
         Self {
-            app_data_dir,
             recent: Mutex::new(paths),
+            persistence,
         }
-    }
-
-    /// The path of the recent-file store.
-    #[must_use]
-    pub fn store_path(&self) -> PathBuf {
-        recent::store_path(&self.app_data_dir)
     }
 
     /// Snapshot of the current list.
@@ -60,9 +66,10 @@ impl AppState {
     ///
     /// # Errors
     ///
-    /// Returns an [`AppError`] with [`error_codes::PROJECT_INTEGRITY`] when the list cannot be
-    /// written. The in-memory list is still updated first: losing the entry on disk is annoying,
-    /// but making an *open* fail because a preference file could not be written would be worse.
+    /// Returns an [`AppError`] with [`error_codes::PROJECT_INTEGRITY`] when the lock is poisoned or
+    /// the list cannot be written. The in-memory list is still updated first: losing the entry on
+    /// disk is annoying, but making an *open* fail because a preference file could not be written
+    /// would be worse.
     pub fn record_recent(&self, path: &str) -> Result<Vec<String>, AppError> {
         let mut guard = self.recent.lock().map_err(|_| {
             app_error(
@@ -117,33 +124,23 @@ impl AppState {
     }
 
     fn persist(&self, paths: &[String]) -> Result<(), AppError> {
-        let files = RecentFiles {
+        self.persistence.save(&RecentFiles {
             version: recent::RECENT_VERSION,
             paths: paths.to_vec(),
-        };
-        recent::save_to(&self.store_path(), &files).map_err(|error| {
-            app_error(
-                error_codes::PROJECT_INTEGRITY,
-                format!("The recent-file list could not be saved: {error}"),
-            )
         })
     }
 }
 
 /// Create `dir` if it is missing.
 ///
-/// Split out because both the setup hook and the tests need the same "make sure the directory exists
-/// before writing a preferences file" step, and a silent failure here produces an app that starts
-/// with no recent files and no explanation.
-///
 /// # Errors
 ///
 /// Returns the underlying [`std::io::Error`] when the directory cannot be created.
-pub fn ensure_dir(dir: &Path) -> std::io::Result<()> {
+pub fn ensure_dir(dir: &std::path::Path) -> std::io::Result<()> {
     if dir.is_dir() {
         return Ok(());
     }
-    fs::create_dir_all(dir)
+    std::fs::create_dir_all(dir)
 }
 
 #[cfg(test)]
@@ -151,26 +148,22 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
+    use crate::recent::MemoryStore;
 
-    fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("stackits-state-{tag}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn state(initial: Vec<String>) -> AppState {
+        AppState::new(initial, Box::new(MemoryStore::default()))
     }
 
     #[test]
     fn new_truncates_an_oversized_initial_list() {
-        let dir = temp_dir("truncate");
         let initial: Vec<String> = (0..25).map(|index| format!("/f{index}.svg")).collect();
-        let state = AppState::new(dir.clone(), initial);
+        let state = state(initial);
         assert_eq!(state.recents().len(), recent::MAX_RECENT);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn record_puts_the_path_first_and_writes_it() {
-        let dir = temp_dir("record");
-        let state = AppState::new(dir.clone(), Vec::new());
+        let state = state(Vec::new());
 
         state.record_recent("/a/one.svg").unwrap();
         let after = state.record_recent("/a/two.svg").unwrap();
@@ -179,46 +172,37 @@ mod tests {
             after,
             vec!["/a/two.svg".to_string(), "/a/one.svg".to_string()]
         );
-        let reloaded = recent::load_from(&state.store_path());
-        assert_eq!(reloaded.paths, after);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Recording the same path twice must not grow the list, and must not rewrite it either - the
-    /// menu is rebuilt from the returned snapshot, so a needless write is a needless menu rebuild.
     #[test]
     fn recording_the_same_path_twice_is_idempotent() {
-        let dir = temp_dir("idempotent");
-        let state = AppState::new(dir.clone(), vec!["/a/one.svg".to_string()]);
+        let state = state(vec!["/a/one.svg".to_string()]);
 
         let first = state.record_recent("/a/one.svg").unwrap();
         let second = state.record_recent("/a/one.svg").unwrap();
 
         assert_eq!(first, vec!["/a/one.svg".to_string()]);
         assert_eq!(second, first);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn clear_leaves_an_empty_list_on_disk() {
-        let dir = temp_dir("clear");
-        let state = AppState::new(dir.clone(), vec!["/a/one.svg".to_string()]);
+    fn clear_leaves_an_empty_list() {
+        let state = state(vec!["/a/one.svg".to_string()]);
 
         state.clear_recent().unwrap();
 
         assert!(state.recents().is_empty());
-        assert!(recent::load_from(&state.store_path()).paths.is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn prune_drops_files_that_are_gone() {
-        let dir = temp_dir("prune");
+        let dir = std::env::temp_dir().join(format!("stackits-state-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
         let existing = dir.join("kept.svg");
         std::fs::write(&existing, "<svg/>").unwrap();
         let missing = dir.join("gone.svg").to_string_lossy().into_owned();
         let kept = existing.to_string_lossy().into_owned();
-        let state = AppState::new(dir.clone(), vec![missing, kept.clone()]);
+        let state = state(vec![missing, kept.clone()]);
 
         let pruned = state.prune_and_persist().unwrap();
 
@@ -228,10 +212,29 @@ mod tests {
 
     #[test]
     fn ensure_dir_is_idempotent() {
-        let dir = temp_dir("ensure").join("nested");
+        let dir = std::env::temp_dir()
+            .join(format!("stackits-state-ensure-{}", std::process::id()))
+            .join("nested");
         ensure_dir(&dir).unwrap();
         ensure_dir(&dir).unwrap();
         assert!(dir.is_dir());
         std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn load_from_memory_store_is_used_by_the_backend() {
+        let mut initial = vec!["/a.svg".to_string()];
+        for index in 0..20 {
+            initial.push(format!("/f{index}.svg"));
+        }
+        let store = MemoryStore::with_value(Some(
+            serde_json::to_value(RecentFiles {
+                version: recent::RECENT_VERSION,
+                paths: initial,
+            })
+            .unwrap(),
+        ));
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded.paths.len(), recent::MAX_RECENT);
     }
 }

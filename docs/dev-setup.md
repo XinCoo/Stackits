@@ -218,8 +218,8 @@ exactly that, so `pnpm --filter @stackits/desktop build:app` is a single command
 
 ### What the webview may call
 
-`capabilities/main.json` grants `core:default`, `dialog:default`, `fs:default` and an `fs:scope`
-limited to `$APPDATA`, `$APPLOCALDATA` and `$APPCONFIG` (with the WebView2 cache directory denied).
+`capabilities/main.json` grants `core:default`, `dialog:default`, `fs:default`, `store:default` and
+an `fs:scope` limited to `$APPDATA`, `$APPLOCALDATA` and `$APPCONFIG` (with the WebView2 cache directory denied).
 There is deliberately **no `$HOME` scope**: this story opens and saves through the Rust side, where
 the path comes from a native dialog the user drove, so the webview does not need to read arbitrary
 paths. `apps/desktop/src-tauri/src/lib.rs` has a test that fails if `$HOME` reappears in that file.
@@ -227,7 +227,9 @@ paths. `apps/desktop/src-tauri/src/lib.rs` has a test that fails if `$HOME` reap
 ### Window state and recents
 
 The window-state plugin writes `.window-state.json` into the **app config** directory (that is the
-plugin's choice, not ours) and the recent-files list is `recent-files.json` in the **app data**
-directory. Both are per-user, outside the repository. On the Rust side, `cargo test -p
-stackits-desktop` covers menu ids, recent-list ordering, path validation, and the `tauri.conf.json`
-window geometry.
+plugin's choice, not ours). The recent-files list is _not_ a hand-written JSON file: it lives in the
+`tauri-plugin-store` store `recent-files.json`, also under the app config directory. The Rust side
+talks to it through the `RecentPersistence` trait, so production uses the plugin and tests use
+`MemoryStore` — no filesystem I/O in unit tests. Both are per-user, outside the repository. On the
+Rust side, `cargo test -p stackits-desktop` covers menu ids, recent-list ordering, path validation,
+store round-trips, and the `tauri.conf.json` window geometry.

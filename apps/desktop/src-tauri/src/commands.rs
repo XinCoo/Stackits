@@ -28,6 +28,28 @@ use crate::recent;
 use crate::state::AppState;
 use stackits_parser::contracts::AppError;
 
+/// Entry in the recent list as seen by the frontend. Field names are camelCase at the IPC boundary.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentFile {
+    /// Path to the file, normalised by [`crate::paths::normalise_for_recent`].
+    pub path: String,
+    /// Human-readable name; the last path component.
+    pub name: String,
+}
+
+/// Build a [`RecentFile`] from a stored path.
+#[must_use]
+pub fn recent_file_from_path(path: &str) -> RecentFile {
+    let name = PathBuf::from(path).file_name().map_or_else(
+        || path.to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    RecentFile {
+        path: path.to_string(),
+        name,
+    }
+}
 /// Result of an "open" dialog.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -63,7 +85,7 @@ pub struct SaveTarget {
 /// * `PROJECT_CORRUPT` when the chosen file no longer exists.
 /// * `PROJECT_INTEGRITY` when the recent list cannot be persisted.
 #[tauri::command]
-pub async fn pick_open_file(app: AppHandle) -> Result<PickedFile, AppError> {
+pub async fn pick_open_file(app: AppHandle) -> Result<Option<PickedFile>, AppError> {
     let dialog = app.clone();
     let selection = tauri::async_runtime::spawn_blocking(move || {
         let (filter_name, extensions) = paths::open_filter();
@@ -82,12 +104,7 @@ pub async fn pick_open_file(app: AppHandle) -> Result<PickedFile, AppError> {
     })?;
 
     let raw = match selection {
-        None => {
-            return Err(app_error(
-                error_codes::IPC_INVALID_ARG,
-                "No open path was selected",
-            ))
-        },
+        None => return Ok(None),
         Some(file_path) => file_path
             .into_path()
             .map_err(|error| {
@@ -112,11 +129,11 @@ pub async fn pick_open_file(app: AppHandle) -> Result<PickedFile, AppError> {
     // is not fatal: the file still opened, the list is just one entry stale until the next change.
     rebuild_menu(&app, &after);
 
-    Ok(PickedFile {
+    Ok(Some(PickedFile {
         path: resolved.to_string_lossy().into_owned(),
         extension,
         already_current,
-    })
+    }))
 }
 
 /// Show a save dialog and return the target path.
@@ -128,7 +145,7 @@ pub async fn pick_open_file(app: AppHandle) -> Result<PickedFile, AppError> {
 pub async fn pick_save_file(
     app: AppHandle,
     suggested_name: Option<String>,
-) -> Result<SaveTarget, AppError> {
+) -> Result<Option<SaveTarget>, AppError> {
     let dialog = app.clone();
     let suggestion = suggested_name.filter(|name| !name.trim().is_empty());
     let selection = tauri::async_runtime::spawn_blocking(move || {
@@ -148,12 +165,7 @@ pub async fn pick_save_file(
     })?;
 
     let raw = match selection {
-        None => {
-            return Err(app_error(
-                error_codes::IPC_INVALID_ARG,
-                "No save path was selected",
-            ))
-        },
+        None => return Ok(None),
         Some(file_path) => file_path
             .into_path()
             .map_err(|error| {
@@ -168,17 +180,21 @@ pub async fn pick_save_file(
 
     let existed = std::path::Path::new(&raw).exists();
     let resolved = paths::validate_save_path(Some(raw))?;
-    Ok(SaveTarget {
+    Ok(Some(SaveTarget {
         path: resolved.to_string_lossy().into_owned(),
         overwrote: existed,
-    })
+    }))
 }
 
 /// Return the current recent-file list, most recent first.
 #[tauri::command]
 #[must_use]
-pub fn list_recent_files(state: State<'_, AppState>) -> Vec<String> {
-    state.recents()
+pub fn list_recent_files(state: State<'_, AppState>) -> Vec<RecentFile> {
+    state
+        .recents()
+        .iter()
+        .map(|path| recent_file_from_path(path))
+        .collect()
 }
 
 /// Add `path` to the recent list (used when the frontend opens a file it remembers).
@@ -192,12 +208,15 @@ pub fn push_recent_file(
     app: AppHandle,
     state: State<'_, AppState>,
     path: String,
-) -> Result<Vec<String>, AppError> {
+) -> Result<Vec<RecentFile>, AppError> {
     let normalised = paths::normalise_for_recent(&path)
         .ok_or_else(|| app_error(error_codes::IPC_INVALID_ARG, "The path is empty"))?;
     let updated = state.record_recent(&normalised)?;
     rebuild_menu(&app, &updated);
-    Ok(updated)
+    Ok(updated
+        .iter()
+        .map(|path| recent_file_from_path(path))
+        .collect())
 }
 
 /// Drop recent entries whose files no longer exist.
@@ -209,10 +228,13 @@ pub fn push_recent_file(
 pub fn prune_recent_files(
     app: AppHandle,
     state: State<'_, AppState>,
-) -> Result<Vec<String>, AppError> {
+) -> Result<Vec<RecentFile>, AppError> {
     let updated = state.prune_and_persist()?;
     rebuild_menu(&app, &updated);
-    Ok(updated)
+    Ok(updated
+        .iter()
+        .map(|path| recent_file_from_path(path))
+        .collect())
 }
 
 /// Empty the recent list.
@@ -225,6 +247,81 @@ pub fn clear_recent_files(app: AppHandle, state: State<'_, AppState>) -> Result<
     state.clear_recent()?;
     rebuild_menu(&app, &[]);
     Ok(())
+}
+
+/// Open the SVG file dialog and return the path the user chose.
+///
+/// Cancelling returns `Ok(None)` rather than an error: the story's signature is
+/// `open_svg_dialog() -> Option<PathBuf>`, and "the user changed their mind" is not a fault.
+///
+/// # Errors
+///
+/// Returns `IPC_INVALID_ARG` when a chosen path is blank or has an unsupported extension, and
+/// `PROJECT_CORRUPT` when the chosen file has disappeared.
+#[tauri::command]
+pub async fn open_svg_dialog(app: AppHandle) -> Result<Option<PathBuf>, AppError> {
+    let Some(picked) = pick_open_file(app).await? else {
+        return Ok(None);
+    };
+    Ok(Some(PathBuf::from(picked.path)))
+}
+
+/// Show the save dialog and return the path the user chose.
+///
+/// # Errors
+///
+/// Returns `IPC_INVALID_ARG` when the user picks a blank path or a folder that does not exist.
+#[tauri::command]
+pub async fn save_stackits_dialog(
+    app: AppHandle,
+    suggested_name: Option<String>,
+) -> Result<Option<PathBuf>, AppError> {
+    let Some(target) = pick_save_file(app, suggested_name).await? else {
+        return Ok(None);
+    };
+    Ok(Some(PathBuf::from(target.path)))
+}
+
+/// Return the recent list in the story's `Vec<RecentFile>` shape.
+#[tauri::command]
+#[must_use]
+pub fn get_recent_files(state: State<'_, AppState>) -> Vec<RecentFile> {
+    list_recent_files(state)
+}
+
+/// Add a path to the recent list.
+///
+/// # Errors
+///
+/// Returns `IPC_INVALID_ARG` for a blank path and `PROJECT_INTEGRITY` when persistence fails.
+#[tauri::command]
+pub fn add_recent_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<(), AppError> {
+    push_recent_file(app, state, path)?;
+    Ok(())
+}
+
+/// Stable metadata the frontend can show in the About dialog.
+#[tauri::command]
+#[must_use]
+pub fn get_app_info() -> AppInfo {
+    AppInfo {
+        name: "Stackits".to_string(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+    }
+}
+
+/// Information shown in Help > About.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AppInfo {
+    /// Product name.
+    pub name: String,
+    /// Semver from the app crate's `Cargo.toml`.
+    pub version: String,
 }
 
 /// Report the shapes the frontend may rely on, so a contract drift is visible without reading code.
@@ -318,5 +415,15 @@ mod tests {
         let json = serde_json::to_value(&target).unwrap();
         assert_eq!(json["overwrote"], serde_json::json!(false));
         assert_eq!(json["path"], serde_json::json!("/a/f.stackits"));
+    }
+
+    #[test]
+    fn recent_file_uses_the_file_name_as_label() {
+        let entry = recent_file_from_path("C:\\figures\\panel-a.svg");
+        assert_eq!(entry.path, "C:\\figures\\panel-a.svg");
+        assert_eq!(entry.name, "panel-a.svg");
+        let json = serde_json::to_value(&entry).unwrap();
+        assert_eq!(json["path"], serde_json::json!("C:\\figures\\panel-a.svg"));
+        assert_eq!(json["name"], serde_json::json!("panel-a.svg"));
     }
 }

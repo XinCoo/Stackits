@@ -76,6 +76,7 @@ const groups = [
       ".gitignore",
       ".prettierignore",
       "docs/adr/0001-monorepo.md",
+      "docs/adr/0003-namespace-localname.md",
       "docs/dev-setup.md",
     ],
   },

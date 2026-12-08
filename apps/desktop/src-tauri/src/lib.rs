@@ -28,8 +28,8 @@ use tauri::{AppHandle, Manager, WindowEvent};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags, WindowExt};
 
 use crate::menu::MenuAction;
-use crate::state::{ensure_dir, AppState};
-
+use crate::recent::RecentPersistence;
+use crate::state::AppState;
 /// Identifier of the single application window, matching `tauri.conf.json`.
 pub const MAIN_WINDOW_LABEL: &str = "main";
 
@@ -44,25 +44,35 @@ const WINDOW_STATE_FLAGS: StateFlags = StateFlags::POSITION
     .union(StateFlags::FULLSCREEN)
     .union(StateFlags::DECORATIONS);
 
-/// Load the recent list from the app data dir, dropping entries whose files are gone.
+/// Load the recent list from the plugin store, dropping entries whose files are gone.
 ///
 /// Pruning happens once at start-up rather than on every menu build: the list is a convenience, and
-/// hitting the filesystem ten times to draw a menu is a cost paid on every menu rebuild.
+/// hitting the filesystem ten times to draw a menu is a cost paid on every menu rebuild. A store that
+/// cannot be opened is reported below; it never blocks the launch.
 fn load_recents(app: &AppHandle) -> AppState {
-    let data_dir = app
-        .path()
-        .app_data_dir()
-        .unwrap_or_else(|_| std::env::temp_dir().join("stackits"));
-
-    // A missing data dir is the normal first run, not an error; a data dir that cannot be created is
-    // worth a log line but not a failed launch.
-    if let Err(error) = ensure_dir(&data_dir) {
-        eprintln!("stackits: could not create {}: {error}", data_dir.display());
-    }
-
-    let stored = recent::load_from(&recent::store_path(&data_dir));
+    let (stored, persistence): (
+        recent::RecentFiles,
+        Box<dyn recent::RecentPersistence + Send + Sync>,
+    ) = match recent::plugin_store(app) {
+        Ok(store) => {
+            let loaded = store.load().unwrap_or_else(|error| {
+                eprintln!("stackits: could not read the recent-file store: {error:?}");
+                recent::RecentFiles::empty()
+            });
+            (loaded, Box::new(store))
+        },
+        Err(error) => {
+            // The app-data directory cannot be created. Launch anyway with an in-memory list:
+            // a broken preferences location must never keep the editor from opening.
+            eprintln!("stackits: could not open the recent-file store: {error:?}");
+            (
+                recent::RecentFiles::empty(),
+                Box::new(recent::MemoryStore::default()),
+            )
+        },
+    };
     let pruned = recent::prune_missing(stored.paths);
-    AppState::new(data_dir, pruned)
+    AppState::new(pruned, persistence)
 }
 
 /// Build and run the application.
@@ -93,7 +103,9 @@ pub fn run() -> tauri::Result<()> {
         )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_store::Builder::default().build())
         .setup(|app| {
+            // The store plugin is registered above, so `load_recents` can resolve AppData here.
             let handle = app.handle().clone();
             let state = load_recents(&handle);
             let recents = state.recents();
@@ -132,6 +144,11 @@ pub fn run() -> tauri::Result<()> {
             commands::prune_recent_files,
             commands::clear_recent_files,
             commands::contract_probe,
+            commands::open_svg_dialog,
+            commands::save_stackits_dialog,
+            commands::get_recent_files,
+            commands::add_recent_file,
+            commands::get_app_info,
         ])
         .run(tauri::generate_context!())
 }

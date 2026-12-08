@@ -27,6 +27,7 @@ tauri-plugin-single-instance = { workspace = true }
 tauri-plugin-dialog = { workspace = true }
 tauri-plugin-fs = { workspace = true }
 tauri-plugin-window-state = { workspace = true }
+tauri-plugin-store = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 # S0-2.1: the app crate reuses the S0-1.3 contract types (architecture rule 12 - one error shape

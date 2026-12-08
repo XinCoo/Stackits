@@ -11,6 +11,9 @@
  *    `pnpm tauri dev` on a clean clone resolves the workspace packages through their `exports`
  *    field and fails until something has run `tsc -b`. The build gate is still `tsc -b`; the alias
  *    only removes an ordering requirement from the dev loop.
+ * 3. `base: "./"` is what Tauri requires for a packaged build: the webview loads the bundle from
+ *    a custom `tauri://` origin, so absolute `/assets/...` URLs would point at the filesystem root.
+ *    Vite still produces relative asset URLs regardless of where the bundle is copied.
  */
 import { fileURLToPath } from "node:url";
 
@@ -24,6 +27,7 @@ const fromRoot = (relativePath: string): string =>
 const DEV_PORT = 5183;
 
 export default defineConfig({
+  base: "./",
   root: fromRoot("./web"),
   plugins: [react()],
   clearScreen: false,

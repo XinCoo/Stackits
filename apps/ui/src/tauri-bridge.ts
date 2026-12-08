@@ -44,6 +44,22 @@ export interface SaveTarget {
 // `AppError` is the S0-1.3 contract type, imported rather than restated: a second declaration
 // would be a second truth for the error shape, which rule 11 forbids.
 
+/** One recent entry. Mirrors `commands::RecentFile` (camelCase at the IPC boundary). */
+export interface RecentFile {
+  /** Normalised absolute path. */
+  readonly path: string;
+  /** Human-readable name, usually the last path component. */
+  readonly name: string;
+}
+
+/** Static host information. Mirrors `commands::AppInfo`. */
+export interface AppInfo {
+  /** Product name. */
+  readonly name: string;
+  /** Semver from the app crate's Cargo.toml. */
+  readonly version: string;
+}
+
 /** Menu action names, matching `events::MenuActionName` on the Rust side. */
 export type MenuActionName =
   | "open"
@@ -110,27 +126,59 @@ export async function pickSaveFile(suggestedName?: string): Promise<SaveTarget |
 }
 
 /** Read the recent-file list. Resolves `[]` in a plain browser. */
-export async function listRecentFiles(): Promise<string[]> {
+export async function listRecentFiles(): Promise<RecentFile[]> {
   if (!isDesktopHost()) return [];
-  return invoke<string[]>("list_recent_files");
+  return invoke<RecentFile[]>("list_recent_files");
 }
 
 /** Add a path to the recent list. Resolves `[]` in a plain browser. */
-export async function pushRecentFile(path: string): Promise<string[]> {
+export async function pushRecentFile(path: string): Promise<RecentFile[]> {
   if (!isDesktopHost()) return [];
-  return invoke<string[]>("push_recent_file", { path });
+  return invoke<RecentFile[]>("push_recent_file", { path });
 }
 
 /** Drop entries whose files are gone. Resolves `[]` in a plain browser. */
-export async function pruneRecentFiles(): Promise<string[]> {
+export async function pruneRecentFiles(): Promise<RecentFile[]> {
   if (!isDesktopHost()) return [];
-  return invoke<string[]>("prune_recent_files");
+  return invoke<RecentFile[]>("prune_recent_files");
 }
 
 /** Empty the recent list. No-op in a plain browser. */
 export async function clearRecentFiles(): Promise<void> {
   if (!isDesktopHost()) return;
   await invoke<null>("clear_recent_files");
+}
+
+/** Story-named open dialog. Resolves `null` in a plain browser or on cancel. */
+export async function openSvgDialog(): Promise<string | null> {
+  if (!isDesktopHost()) return null;
+  return invoke<string | null>("open_svg_dialog");
+}
+
+/** Story-named save dialog. Resolves `null` in a plain browser or on cancel. */
+export async function saveStackitsDialog(suggestedName?: string): Promise<string | null> {
+  if (!isDesktopHost()) return null;
+  return invoke<string | null>("save_stackits_dialog", {
+    suggestedName: suggestedName ?? null,
+  });
+}
+
+/** Read recent files in the story's `Vec<RecentFile>` shape. */
+export async function getRecentFiles(): Promise<RecentFile[]> {
+  if (!isDesktopHost()) return [];
+  return invoke<RecentFile[]>("get_recent_files");
+}
+
+/** Add a path to the recent list; rejects with a stable `AppError` on failure. */
+export async function addRecentFile(path: string): Promise<void> {
+  if (!isDesktopHost()) return;
+  await invoke<null>("add_recent_file", { path });
+}
+
+/** Static host metadata for Help > About. */
+export async function getAppInfo(): Promise<AppInfo | null> {
+  if (!isDesktopHost()) return null;
+  return invoke<AppInfo>("get_app_info");
 }
 
 /**

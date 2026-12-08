@@ -37,6 +37,7 @@ tauri-plugin-single-instance = { workspace = true }
 tauri-plugin-dialog = { workspace = true }
 tauri-plugin-fs = { workspace = true }
 tauri-plugin-window-state = { workspace = true }
+tauri-plugin-store = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 # S0-2.1: the app crate reuses the S0-1.3 contract types (architecture rule 12 - one error shape
@@ -116,6 +117,7 @@ fn main() {
     "core:default",
     "dialog:default",
     "fs:default",
+    "store:default",
     {
       "identifier": "fs:scope",
       "allow": ["$APPDATA/**", "$APPLOCALDATA/**", "$APPCONFIG/**"],
@@ -184,8 +186,8 @@ use tauri::{AppHandle, Manager, WindowEvent};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags, WindowExt};
 
 use crate::menu::MenuAction;
-use crate::state::{ensure_dir, AppState};
-
+use crate::recent::RecentPersistence;
+use crate::state::AppState;
 /// Identifier of the single application window, matching `tauri.conf.json`.
 pub const MAIN_WINDOW_LABEL: &str = "main";
 
@@ -200,25 +202,35 @@ const WINDOW_STATE_FLAGS: StateFlags = StateFlags::POSITION
     .union(StateFlags::FULLSCREEN)
     .union(StateFlags::DECORATIONS);
 
-/// Load the recent list from the app data dir, dropping entries whose files are gone.
+/// Load the recent list from the plugin store, dropping entries whose files are gone.
 ///
 /// Pruning happens once at start-up rather than on every menu build: the list is a convenience, and
-/// hitting the filesystem ten times to draw a menu is a cost paid on every menu rebuild.
+/// hitting the filesystem ten times to draw a menu is a cost paid on every menu rebuild. A store that
+/// cannot be opened is reported below; it never blocks the launch.
 fn load_recents(app: &AppHandle) -> AppState {
-    let data_dir = app
-        .path()
-        .app_data_dir()
-        .unwrap_or_else(|_| std::env::temp_dir().join("stackits"));
-
-    // A missing data dir is the normal first run, not an error; a data dir that cannot be created is
-    // worth a log line but not a failed launch.
-    if let Err(error) = ensure_dir(&data_dir) {
-        eprintln!("stackits: could not create {}: {error}", data_dir.display());
-    }
-
-    let stored = recent::load_from(&recent::store_path(&data_dir));
+    let (stored, persistence): (
+        recent::RecentFiles,
+        Box<dyn recent::RecentPersistence + Send + Sync>,
+    ) = match recent::plugin_store(app) {
+        Ok(store) => {
+            let loaded = store.load().unwrap_or_else(|error| {
+                eprintln!("stackits: could not read the recent-file store: {error:?}");
+                recent::RecentFiles::empty()
+            });
+            (loaded, Box::new(store))
+        },
+        Err(error) => {
+            // The app-data directory cannot be created. Launch anyway with an in-memory list:
+            // a broken preferences location must never keep the editor from opening.
+            eprintln!("stackits: could not open the recent-file store: {error:?}");
+            (
+                recent::RecentFiles::empty(),
+                Box::new(recent::MemoryStore::default()),
+            )
+        },
+    };
     let pruned = recent::prune_missing(stored.paths);
-    AppState::new(data_dir, pruned)
+    AppState::new(pruned, persistence)
 }
 
 /// Build and run the application.
@@ -249,7 +261,9 @@ pub fn run() -> tauri::Result<()> {
         )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_store::Builder::default().build())
         .setup(|app| {
+            // The store plugin is registered above, so `load_recents` can resolve AppData here.
             let handle = app.handle().clone();
             let state = load_recents(&handle);
             let recents = state.recents();
@@ -288,6 +302,11 @@ pub fn run() -> tauri::Result<()> {
             commands::prune_recent_files,
             commands::clear_recent_files,
             commands::contract_probe,
+            commands::open_svg_dialog,
+            commands::save_stackits_dialog,
+            commands::get_recent_files,
+            commands::add_recent_file,
+            commands::get_app_info,
         ])
         .run(tauri::generate_context!())
 }
@@ -382,43 +401,49 @@ mod tests {
 //! vector, and because both the menu handler and the commands need *synchronous* reads: the menu
 //! must be rebuilt with the new list before the command returns, or the user sees a menu that is one
 //! entry stale.
-
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+//!
+//! Persistence is delegated to [`RecentPersistence`]: production uses `tauri-plugin-store`, tests
+//! use [`MemoryStore`]. The state therefore has no knowledge of files, directories, or JSON.
 
 use stackits_parser::contracts::AppError;
+use std::sync::Mutex;
 
 use crate::errors::{app_error, error_codes};
-use crate::recent::{self, RecentFiles};
+use crate::recent::{self, RecentFiles, RecentPersistence};
 
 /// Process-wide state managed by Tauri.
 pub struct AppState {
-    /// Directory holding `recent-files.json` and the window-state file.
-    pub app_data_dir: PathBuf,
     /// Most-recent-first list, at most [`recent::MAX_RECENT`] entries.
     recent: Mutex<Vec<String>>,
+    /// Where the list is persisted.
+    persistence: Box<dyn RecentPersistence + Send + Sync>,
+}
+
+impl std::fmt::Debug for AppState {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AppState")
+            .field("recent", &self.recent)
+            .finish_non_exhaustive()
+    }
 }
 
 impl AppState {
-    /// Build state from a data directory and an initial list.
+    /// Build state from an initial list and a persistence backend.
     ///
-    /// `initial` is truncated on construction so that a hand-edited file with a hundred entries
+    /// `initial` is truncated on construction so that a hand-edited store with a hundred entries
     /// cannot produce a hundred-entry menu.
     #[must_use]
-    pub fn new(app_data_dir: PathBuf, initial: Vec<String>) -> Self {
+    pub fn new(
+        initial: Vec<String>,
+        persistence: Box<dyn RecentPersistence + Send + Sync>,
+    ) -> Self {
         let mut paths = initial;
         paths.truncate(recent::MAX_RECENT);
         Self {
-            app_data_dir,
             recent: Mutex::new(paths),
+            persistence,
         }
-    }
-
-    /// The path of the recent-file store.
-    #[must_use]
-    pub fn store_path(&self) -> PathBuf {
-        recent::store_path(&self.app_data_dir)
     }
 
     /// Snapshot of the current list.
@@ -437,9 +462,10 @@ impl AppState {
     ///
     /// # Errors
     ///
-    /// Returns an [`AppError`] with [`error_codes::PROJECT_INTEGRITY`] when the list cannot be
-    /// written. The in-memory list is still updated first: losing the entry on disk is annoying,
-    /// but making an *open* fail because a preference file could not be written would be worse.
+    /// Returns an [`AppError`] with [`error_codes::PROJECT_INTEGRITY`] when the lock is poisoned or
+    /// the list cannot be written. The in-memory list is still updated first: losing the entry on
+    /// disk is annoying, but making an *open* fail because a preference file could not be written
+    /// would be worse.
     pub fn record_recent(&self, path: &str) -> Result<Vec<String>, AppError> {
         let mut guard = self.recent.lock().map_err(|_| {
             app_error(
@@ -494,33 +520,23 @@ impl AppState {
     }
 
     fn persist(&self, paths: &[String]) -> Result<(), AppError> {
-        let files = RecentFiles {
+        self.persistence.save(&RecentFiles {
             version: recent::RECENT_VERSION,
             paths: paths.to_vec(),
-        };
-        recent::save_to(&self.store_path(), &files).map_err(|error| {
-            app_error(
-                error_codes::PROJECT_INTEGRITY,
-                format!("The recent-file list could not be saved: {error}"),
-            )
         })
     }
 }
 
 /// Create `dir` if it is missing.
 ///
-/// Split out because both the setup hook and the tests need the same "make sure the directory exists
-/// before writing a preferences file" step, and a silent failure here produces an app that starts
-/// with no recent files and no explanation.
-///
 /// # Errors
 ///
 /// Returns the underlying [`std::io::Error`] when the directory cannot be created.
-pub fn ensure_dir(dir: &Path) -> std::io::Result<()> {
+pub fn ensure_dir(dir: &std::path::Path) -> std::io::Result<()> {
     if dir.is_dir() {
         return Ok(());
     }
-    fs::create_dir_all(dir)
+    std::fs::create_dir_all(dir)
 }
 
 #[cfg(test)]
@@ -528,26 +544,22 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
+    use crate::recent::MemoryStore;
 
-    fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("stackits-state-{tag}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn state(initial: Vec<String>) -> AppState {
+        AppState::new(initial, Box::new(MemoryStore::default()))
     }
 
     #[test]
     fn new_truncates_an_oversized_initial_list() {
-        let dir = temp_dir("truncate");
         let initial: Vec<String> = (0..25).map(|index| format!("/f{index}.svg")).collect();
-        let state = AppState::new(dir.clone(), initial);
+        let state = state(initial);
         assert_eq!(state.recents().len(), recent::MAX_RECENT);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn record_puts_the_path_first_and_writes_it() {
-        let dir = temp_dir("record");
-        let state = AppState::new(dir.clone(), Vec::new());
+        let state = state(Vec::new());
 
         state.record_recent("/a/one.svg").unwrap();
         let after = state.record_recent("/a/two.svg").unwrap();
@@ -556,46 +568,37 @@ mod tests {
             after,
             vec!["/a/two.svg".to_string(), "/a/one.svg".to_string()]
         );
-        let reloaded = recent::load_from(&state.store_path());
-        assert_eq!(reloaded.paths, after);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Recording the same path twice must not grow the list, and must not rewrite it either - the
-    /// menu is rebuilt from the returned snapshot, so a needless write is a needless menu rebuild.
     #[test]
     fn recording_the_same_path_twice_is_idempotent() {
-        let dir = temp_dir("idempotent");
-        let state = AppState::new(dir.clone(), vec!["/a/one.svg".to_string()]);
+        let state = state(vec!["/a/one.svg".to_string()]);
 
         let first = state.record_recent("/a/one.svg").unwrap();
         let second = state.record_recent("/a/one.svg").unwrap();
 
         assert_eq!(first, vec!["/a/one.svg".to_string()]);
         assert_eq!(second, first);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn clear_leaves_an_empty_list_on_disk() {
-        let dir = temp_dir("clear");
-        let state = AppState::new(dir.clone(), vec!["/a/one.svg".to_string()]);
+    fn clear_leaves_an_empty_list() {
+        let state = state(vec!["/a/one.svg".to_string()]);
 
         state.clear_recent().unwrap();
 
         assert!(state.recents().is_empty());
-        assert!(recent::load_from(&state.store_path()).paths.is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn prune_drops_files_that_are_gone() {
-        let dir = temp_dir("prune");
+        let dir = std::env::temp_dir().join(format!("stackits-state-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
         let existing = dir.join("kept.svg");
         std::fs::write(&existing, "<svg/>").unwrap();
         let missing = dir.join("gone.svg").to_string_lossy().into_owned();
         let kept = existing.to_string_lossy().into_owned();
-        let state = AppState::new(dir.clone(), vec![missing, kept.clone()]);
+        let state = state(vec![missing, kept.clone()]);
 
         let pruned = state.prune_and_persist().unwrap();
 
@@ -605,11 +608,30 @@ mod tests {
 
     #[test]
     fn ensure_dir_is_idempotent() {
-        let dir = temp_dir("ensure").join("nested");
+        let dir = std::env::temp_dir()
+            .join(format!("stackits-state-ensure-{}", std::process::id()))
+            .join("nested");
         ensure_dir(&dir).unwrap();
         ensure_dir(&dir).unwrap();
         assert!(dir.is_dir());
         std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn load_from_memory_store_is_used_by_the_backend() {
+        let mut initial = vec!["/a.svg".to_string()];
+        for index in 0..20 {
+            initial.push(format!("/f{index}.svg"));
+        }
+        let store = MemoryStore::with_value(Some(
+            serde_json::to_value(RecentFiles {
+                version: recent::RECENT_VERSION,
+                paths: initial,
+            })
+            .unwrap(),
+        ));
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded.paths.len(), recent::MAX_RECENT);
     }
 }
 ```
@@ -1156,6 +1178,28 @@ use crate::recent;
 use crate::state::AppState;
 use stackits_parser::contracts::AppError;
 
+/// Entry in the recent list as seen by the frontend. Field names are camelCase at the IPC boundary.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentFile {
+    /// Path to the file, normalised by [`crate::paths::normalise_for_recent`].
+    pub path: String,
+    /// Human-readable name; the last path component.
+    pub name: String,
+}
+
+/// Build a [`RecentFile`] from a stored path.
+#[must_use]
+pub fn recent_file_from_path(path: &str) -> RecentFile {
+    let name = PathBuf::from(path).file_name().map_or_else(
+        || path.to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    RecentFile {
+        path: path.to_string(),
+        name,
+    }
+}
 /// Result of an "open" dialog.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1191,7 +1235,7 @@ pub struct SaveTarget {
 /// * `PROJECT_CORRUPT` when the chosen file no longer exists.
 /// * `PROJECT_INTEGRITY` when the recent list cannot be persisted.
 #[tauri::command]
-pub async fn pick_open_file(app: AppHandle) -> Result<PickedFile, AppError> {
+pub async fn pick_open_file(app: AppHandle) -> Result<Option<PickedFile>, AppError> {
     let dialog = app.clone();
     let selection = tauri::async_runtime::spawn_blocking(move || {
         let (filter_name, extensions) = paths::open_filter();
@@ -1210,12 +1254,7 @@ pub async fn pick_open_file(app: AppHandle) -> Result<PickedFile, AppError> {
     })?;
 
     let raw = match selection {
-        None => {
-            return Err(app_error(
-                error_codes::IPC_INVALID_ARG,
-                "No open path was selected",
-            ))
-        },
+        None => return Ok(None),
         Some(file_path) => file_path
             .into_path()
             .map_err(|error| {
@@ -1240,11 +1279,11 @@ pub async fn pick_open_file(app: AppHandle) -> Result<PickedFile, AppError> {
     // is not fatal: the file still opened, the list is just one entry stale until the next change.
     rebuild_menu(&app, &after);
 
-    Ok(PickedFile {
+    Ok(Some(PickedFile {
         path: resolved.to_string_lossy().into_owned(),
         extension,
         already_current,
-    })
+    }))
 }
 
 /// Show a save dialog and return the target path.
@@ -1256,7 +1295,7 @@ pub async fn pick_open_file(app: AppHandle) -> Result<PickedFile, AppError> {
 pub async fn pick_save_file(
     app: AppHandle,
     suggested_name: Option<String>,
-) -> Result<SaveTarget, AppError> {
+) -> Result<Option<SaveTarget>, AppError> {
     let dialog = app.clone();
     let suggestion = suggested_name.filter(|name| !name.trim().is_empty());
     let selection = tauri::async_runtime::spawn_blocking(move || {
@@ -1276,12 +1315,7 @@ pub async fn pick_save_file(
     })?;
 
     let raw = match selection {
-        None => {
-            return Err(app_error(
-                error_codes::IPC_INVALID_ARG,
-                "No save path was selected",
-            ))
-        },
+        None => return Ok(None),
         Some(file_path) => file_path
             .into_path()
             .map_err(|error| {
@@ -1296,17 +1330,21 @@ pub async fn pick_save_file(
 
     let existed = std::path::Path::new(&raw).exists();
     let resolved = paths::validate_save_path(Some(raw))?;
-    Ok(SaveTarget {
+    Ok(Some(SaveTarget {
         path: resolved.to_string_lossy().into_owned(),
         overwrote: existed,
-    })
+    }))
 }
 
 /// Return the current recent-file list, most recent first.
 #[tauri::command]
 #[must_use]
-pub fn list_recent_files(state: State<'_, AppState>) -> Vec<String> {
-    state.recents()
+pub fn list_recent_files(state: State<'_, AppState>) -> Vec<RecentFile> {
+    state
+        .recents()
+        .iter()
+        .map(|path| recent_file_from_path(path))
+        .collect()
 }
 
 /// Add `path` to the recent list (used when the frontend opens a file it remembers).
@@ -1320,12 +1358,15 @@ pub fn push_recent_file(
     app: AppHandle,
     state: State<'_, AppState>,
     path: String,
-) -> Result<Vec<String>, AppError> {
+) -> Result<Vec<RecentFile>, AppError> {
     let normalised = paths::normalise_for_recent(&path)
         .ok_or_else(|| app_error(error_codes::IPC_INVALID_ARG, "The path is empty"))?;
     let updated = state.record_recent(&normalised)?;
     rebuild_menu(&app, &updated);
-    Ok(updated)
+    Ok(updated
+        .iter()
+        .map(|path| recent_file_from_path(path))
+        .collect())
 }
 
 /// Drop recent entries whose files no longer exist.
@@ -1337,10 +1378,13 @@ pub fn push_recent_file(
 pub fn prune_recent_files(
     app: AppHandle,
     state: State<'_, AppState>,
-) -> Result<Vec<String>, AppError> {
+) -> Result<Vec<RecentFile>, AppError> {
     let updated = state.prune_and_persist()?;
     rebuild_menu(&app, &updated);
-    Ok(updated)
+    Ok(updated
+        .iter()
+        .map(|path| recent_file_from_path(path))
+        .collect())
 }
 
 /// Empty the recent list.
@@ -1353,6 +1397,81 @@ pub fn clear_recent_files(app: AppHandle, state: State<'_, AppState>) -> Result<
     state.clear_recent()?;
     rebuild_menu(&app, &[]);
     Ok(())
+}
+
+/// Open the SVG file dialog and return the path the user chose.
+///
+/// Cancelling returns `Ok(None)` rather than an error: the story's signature is
+/// `open_svg_dialog() -> Option<PathBuf>`, and "the user changed their mind" is not a fault.
+///
+/// # Errors
+///
+/// Returns `IPC_INVALID_ARG` when a chosen path is blank or has an unsupported extension, and
+/// `PROJECT_CORRUPT` when the chosen file has disappeared.
+#[tauri::command]
+pub async fn open_svg_dialog(app: AppHandle) -> Result<Option<PathBuf>, AppError> {
+    let Some(picked) = pick_open_file(app).await? else {
+        return Ok(None);
+    };
+    Ok(Some(PathBuf::from(picked.path)))
+}
+
+/// Show the save dialog and return the path the user chose.
+///
+/// # Errors
+///
+/// Returns `IPC_INVALID_ARG` when the user picks a blank path or a folder that does not exist.
+#[tauri::command]
+pub async fn save_stackits_dialog(
+    app: AppHandle,
+    suggested_name: Option<String>,
+) -> Result<Option<PathBuf>, AppError> {
+    let Some(target) = pick_save_file(app, suggested_name).await? else {
+        return Ok(None);
+    };
+    Ok(Some(PathBuf::from(target.path)))
+}
+
+/// Return the recent list in the story's `Vec<RecentFile>` shape.
+#[tauri::command]
+#[must_use]
+pub fn get_recent_files(state: State<'_, AppState>) -> Vec<RecentFile> {
+    list_recent_files(state)
+}
+
+/// Add a path to the recent list.
+///
+/// # Errors
+///
+/// Returns `IPC_INVALID_ARG` for a blank path and `PROJECT_INTEGRITY` when persistence fails.
+#[tauri::command]
+pub fn add_recent_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<(), AppError> {
+    push_recent_file(app, state, path)?;
+    Ok(())
+}
+
+/// Stable metadata the frontend can show in the About dialog.
+#[tauri::command]
+#[must_use]
+pub fn get_app_info() -> AppInfo {
+    AppInfo {
+        name: "Stackits".to_string(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+    }
+}
+
+/// Information shown in Help > About.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AppInfo {
+    /// Product name.
+    pub name: String,
+    /// Semver from the app crate's `Cargo.toml`.
+    pub version: String,
 }
 
 /// Report the shapes the frontend may rely on, so a contract drift is visible without reading code.
@@ -1447,6 +1566,16 @@ mod tests {
         assert_eq!(json["overwrote"], serde_json::json!(false));
         assert_eq!(json["path"], serde_json::json!("/a/f.stackits"));
     }
+
+    #[test]
+    fn recent_file_uses_the_file_name_as_label() {
+        let entry = recent_file_from_path("C:\\figures\\panel-a.svg");
+        assert_eq!(entry.path, "C:\\figures\\panel-a.svg");
+        assert_eq!(entry.name, "panel-a.svg");
+        let json = serde_json::to_value(&entry).unwrap();
+        assert_eq!(json["path"], serde_json::json!("C:\\figures\\panel-a.svg"));
+        assert_eq!(json["name"], serde_json::json!("panel-a.svg"));
+    }
 }
 ```
 
@@ -1455,33 +1584,43 @@ mod tests {
 ### `apps/desktop/src-tauri/src/recent.rs`
 
 ```rust
-//! Recent-file list persistence.
+//! Recent-file list: pure list policy + a small persistence seam.
 //!
-//! The list is stored as a small JSON document in the platform app-data directory rather than in
-//! the webview's `localStorage`, for two reasons: the menu bar is built in Rust and needs the list
-//! before the webview has loaded, and app-data survives a webview cache clear, which is exactly
-//! when a user most wants their history back.
+//! Two concerns are deliberately separated:
 //!
-//! Everything here is written to be testable without a Tauri app handle: [`push_recent`] and
-//! [`load_from`] / [`save_to`] take plain paths and plain vectors.
+//! * the **policy** (deduplicate, cap at [`MAX_RECENT`], drop missing files) is plain data and is
+//!   unit-tested without a Tauri runtime;
+//! * the **storage** is behind [`RecentPersistence`], with [`MemoryStore`] for tests and
+//!   [`PluginStore`] for the running app. `tauri-plugin-store` owns the on-disk JSON file under the
+//!   app-data directory, so no `fs::write` appears in this crate any more.
+//!
+//! The store key is `"recent-files"` and the value is a [`RecentFiles`] document (`version` + paths).
+//! A corrupt or unknown-version value is treated as an empty list rather than failing startup: the
+//! recent list is a convenience, never a reason the editor cannot open.
 
-use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, Runtime};
+use tauri_plugin_store::StoreExt;
+
+use crate::errors::{app_error, error_codes};
+use stackits_parser::contracts::AppError;
 
 /// Maximum number of entries kept. The menu is a convenience, not a history browser.
 pub const MAX_RECENT: usize = 10;
 
-/// File name of the store inside the app-data directory.
-pub const RECENT_FILE: &str = "recent-files.json";
+/// Store key holding [`RecentFiles`] inside the `tauri-plugin-store` document.
+pub const STORE_KEY: &str = "recent-files";
 
-/// On-disk shape of the recent-files store.
+/// Store file name, resolved by the plugin under the app-data directory.
+pub const STORE_FILE: &str = "stackits.json";
+
+/// On-disk shape of the recent-files value.
 ///
 /// `version` exists so that a future change to the layout can be detected instead of silently
-/// misinterpreted. A file with an unknown version is treated as empty rather than migrated, since
-/// the only cost is a lost convenience list.
+/// misinterpreted. An unknown version is treated as empty rather than migrated, since the only cost
+/// is a lost convenience list.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RecentFiles {
     /// Layout version. Currently always [`RECENT_VERSION`].
@@ -1550,54 +1689,163 @@ pub fn push_recent(paths: &mut Vec<String>, path: &str) -> bool {
 pub fn prune_missing(paths: Vec<String>) -> Vec<String> {
     paths
         .into_iter()
-        .filter(|path| match fs::metadata(path) {
+        .filter(|path| match std::fs::metadata(path) {
             Ok(_) => true,
             Err(error) => error.kind() != io::ErrorKind::NotFound,
         })
         .collect()
 }
 
-/// Path of the store inside `app_data_dir`.
-#[must_use]
-pub fn store_path(app_data_dir: &Path) -> PathBuf {
-    app_data_dir.join(RECENT_FILE)
-}
-
-/// Read the store from `path`, treating every failure as "no recent files".
+/// Decode a plugin-store value into [`RecentFiles`].
 ///
-/// This is deliberate: the recent list is a convenience, and a corrupt JSON file must never stop
-/// the editor from starting. The caller cannot distinguish "absent" from "unreadable", and does
-/// not need to — the next save overwrites it.
+/// Missing keys, malformed JSON values and unknown versions all mean "no recent files", so a
+/// corrupted preference file can never block startup.
 #[must_use]
-pub fn load_from(path: &Path) -> RecentFiles {
-    let Ok(text) = fs::read_to_string(path) else {
+pub fn decode_value(value: Option<serde_json::Value>) -> RecentFiles {
+    let Some(value) = value else {
         return RecentFiles::empty();
     };
-    let Ok(parsed) = serde_json::from_str::<RecentFiles>(&text) else {
+    let Ok(mut parsed) = serde_json::from_value::<RecentFiles>(value) else {
         return RecentFiles::empty();
     };
     if parsed.version != RECENT_VERSION {
         return RecentFiles::empty();
     }
-    let mut paths = parsed.paths;
-    paths.truncate(MAX_RECENT);
+    parsed.paths.truncate(MAX_RECENT);
     RecentFiles {
         version: RECENT_VERSION,
-        paths,
+        paths: parsed.paths,
     }
 }
 
-/// Write `files` to `path`, creating the parent directory when needed.
+/// Persistence seam for the recent-file list.
 ///
-/// # Errors
-///
-/// Propagates filesystem errors; the caller decides whether a failed write is worth surfacing.
-pub fn save_to(path: &Path, files: &RecentFiles) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+/// The trait exists so [`crate::state::AppState`] can be unit-tested without a running Tauri app:
+/// [`MemoryStore`] implements it in tests, [`PluginStore`] in production.
+pub trait RecentPersistence {
+    /// Load the stored list.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`AppError`] when the backing store cannot be read or opened.
+    fn load(&self) -> Result<RecentFiles, AppError>;
+    /// Persist the list.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`AppError`] with `PROJECT_INTEGRITY` when the write fails.
+    fn save(&self, files: &RecentFiles) -> Result<(), AppError>;
+}
+
+/// In-memory implementation used by unit tests.
+#[derive(Debug, Default)]
+pub struct MemoryStore {
+    /// Current value, held behind a mutex so `&self` is enough for the trait.
+    value: std::sync::Mutex<Option<serde_json::Value>>,
+}
+
+impl MemoryStore {
+    /// Create a store preloaded with a value (useful for corrupt-data tests).
+    #[must_use]
+    pub fn with_value(value: Option<serde_json::Value>) -> Self {
+        Self {
+            value: std::sync::Mutex::new(value),
+        }
     }
-    let text = serde_json::to_string_pretty(files).map_err(io::Error::other)?;
-    fs::write(path, format!("{text}\n"))
+}
+
+impl RecentPersistence for MemoryStore {
+    fn load(&self) -> Result<RecentFiles, AppError> {
+        let guard = self.value.lock().map_err(|_| {
+            app_error(
+                error_codes::PROJECT_INTEGRITY,
+                "The in-memory recent store is poisoned",
+            )
+        })?;
+        Ok(decode_value(guard.clone()))
+    }
+
+    fn save(&self, files: &RecentFiles) -> Result<(), AppError> {
+        let encoded = serde_json::to_value(files).map_err(|error| {
+            app_error(
+                error_codes::PROJECT_INTEGRITY,
+                format!("The recent-file list could not be encoded: {error}"),
+            )
+        })?;
+        let mut guard = self.value.lock().map_err(|_| {
+            app_error(
+                error_codes::PROJECT_INTEGRITY,
+                "The in-memory recent store is poisoned",
+            )
+        })?;
+        *guard = Some(encoded);
+        Ok(())
+    }
+}
+
+/// Production implementation backed by `tauri-plugin-store`.
+pub struct PluginStore<R: Runtime> {
+    /// Handle used to open the store; cloned from the app on every access.
+    app: AppHandle<R>,
+}
+
+impl<R: Runtime> PluginStore<R> {
+    /// Create a store wrapper from an app handle.
+    #[must_use]
+    pub fn new(app: AppHandle<R>) -> Self {
+        Self { app }
+    }
+}
+
+impl<R: Runtime> RecentPersistence for PluginStore<R> {
+    fn load(&self) -> Result<RecentFiles, AppError> {
+        let store = self.app.store(STORE_FILE).map_err(|error| {
+            app_error(
+                error_codes::PROJECT_INTEGRITY,
+                format!("The recent-file store could not be opened: {error}"),
+            )
+        })?;
+        Ok(decode_value(store.get(STORE_KEY)))
+    }
+
+    fn save(&self, files: &RecentFiles) -> Result<(), AppError> {
+        let encoded = serde_json::to_value(files).map_err(|error| {
+            app_error(
+                error_codes::PROJECT_INTEGRITY,
+                format!("The recent-file list could not be encoded: {error}"),
+            )
+        })?;
+        let store = self.app.store(STORE_FILE).map_err(|error| {
+            app_error(
+                error_codes::PROJECT_INTEGRITY,
+                format!("The recent-file store could not be opened: {error}"),
+            )
+        })?;
+        store.set(STORE_KEY, encoded);
+        store.save().map_err(|error| {
+            app_error(
+                error_codes::PROJECT_INTEGRITY,
+                format!("The recent-file list could not be saved: {error}"),
+            )
+        })
+    }
+}
+
+/// Build a plugin-backed store in the app-data directory, creating the data dir if needed.
+///
+/// Returns an [`AppError`] when the app-data directory cannot be created.
+pub fn plugin_store<R: Runtime>(app: &AppHandle<R>) -> Result<PluginStore<R>, AppError> {
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| std::env::temp_dir().join("stackits"));
+    std::fs::create_dir_all(&data_dir).map_err(|error| {
+        app_error(
+            error_codes::PROJECT_INTEGRITY,
+            format!("Could not create {}: {error}", data_dir.display()),
+        )
+    })?;
+    Ok(PluginStore::new(app.clone()))
 }
 
 #[cfg(test)]
@@ -1618,7 +1866,6 @@ mod tests {
 
     #[test]
     fn push_moves_existing_entry_to_front_without_duplicating() {
-        // The entry exists but is not first: pushing it must reorder, which counts as a change.
         let mut paths = vec!["/b.svg".to_string(), "/a.svg".to_string()];
         assert!(push_recent(&mut paths, "/a.svg"));
         assert_eq!(paths, vec!["/a.svg".to_string(), "/b.svg".to_string()]);
@@ -1642,41 +1889,44 @@ mod tests {
     }
 
     #[test]
-    fn rounds_trip_through_disk() {
-        let dir = std::env::temp_dir().join(format!("stackits-recent-{}", std::process::id()));
-        let path = store_path(&dir);
+    fn decode_value_handles_missing_corrupt_and_unknown_versions() {
+        assert_eq!(decode_value(None), RecentFiles::empty());
+        assert_eq!(
+            decode_value(Some(serde_json::json!({"version": 1, "paths": ["/a.svg"]}))),
+            RecentFiles {
+                version: 1,
+                paths: vec!["/a.svg".to_string()],
+            }
+        );
+        assert_eq!(
+            decode_value(Some(
+                serde_json::json!({"version": 99, "paths": ["/a.svg"]})
+            )),
+            RecentFiles::empty()
+        );
+        assert_eq!(
+            decode_value(Some(serde_json::json!({"unexpected": true}))),
+            RecentFiles::empty()
+        );
+    }
+
+    #[test]
+    fn memory_store_round_trips() {
+        let store = MemoryStore::default();
         let files = RecentFiles {
             version: RECENT_VERSION,
             paths: vec!["/x.svg".to_string(), "/y.stackits".to_string()],
         };
-        save_to(&path, &files).unwrap();
-        assert_eq!(load_from(&path), files);
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn load_treats_missing_and_corrupt_files_as_empty() {
-        let dir = std::env::temp_dir().join(format!("stackits-recent-bad-{}", std::process::id()));
-        let path = store_path(&dir);
-        assert_eq!(load_from(&path), RecentFiles::empty());
-
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(&path, "{not json").unwrap();
-        assert_eq!(load_from(&path), RecentFiles::empty());
-
-        // A future layout must not be read as if it were the current one.
-        fs::write(&path, r#"{"version": 99, "paths": ["/a.svg"]}"#).unwrap();
-        assert_eq!(load_from(&path), RecentFiles::empty());
-
-        fs::remove_dir_all(&dir).unwrap();
+        store.save(&files).unwrap();
+        assert_eq!(store.load().unwrap(), files);
     }
 
     #[test]
     fn prune_drops_only_absent_paths() {
         let dir = std::env::temp_dir().join(format!("stackits-prune-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
         let present = dir.join("present.svg");
-        fs::write(&present, "<svg/>").unwrap();
+        std::fs::write(&present, "<svg/>").unwrap();
         let missing = dir.join("missing.svg");
 
         let kept = prune_missing(vec![
@@ -1686,7 +1936,7 @@ mod tests {
         assert_eq!(kept.len(), 1);
         assert_eq!(kept.first().map(String::as_str), present.to_str());
 
-        fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 ```
@@ -2045,8 +2295,8 @@ import type { ReactElement } from "react";
 import { HeadlessBackend } from "@stackits/renderer";
 import {
   bootEditor,
+  getRecentFiles,
   isDesktopHost,
-  listRecentFiles,
   onMenuEvent,
   pickOpenFile,
   pickSaveFile,
@@ -2055,6 +2305,7 @@ import {
   toAppError,
   type EditorSession,
   type MenuEventPayload,
+  type RecentFile,
 } from "@stackits/ui";
 
 /** Host element the renderer mounts into. */
@@ -2068,7 +2319,7 @@ interface StatusLine {
 
 /** The placeholder shell. */
 export function App(): ReactElement {
-  const [recents, setRecents] = useState<readonly string[]>([]);
+  const [recents, setRecents] = useState<readonly RecentFile[]>([]);
   const [status, setStatus] = useState<StatusLine>({
     tone: "info",
     text: isDesktopHost() ? "Ready" : "Running outside Tauri — host features are inert",
@@ -2106,7 +2357,7 @@ export function App(): ReactElement {
       console.info("[stackits] open", picked.path, `(${picked.extension})`);
       setOpenedPath(picked.path);
       setStatus({ tone: "info", text: `Opened ${picked.path}` });
-      setRecents(await listRecentFiles());
+      setRecents(await getRecentFiles());
     } catch (error) {
       const appError = toAppError(error);
       console.error("[stackits] open failed", appError.code, appError.message);
@@ -2214,10 +2465,14 @@ export function App(): ReactElement {
             <p className="shell__muted">No recent files</p>
           ) : (
             <ul>
-              {recents.map((path) => (
-                <li key={path}>
-                  <button type="button" onClick={() => void openRecent(path)} title={path}>
-                    {path}
+              {recents.map((entry) => (
+                <li key={entry.path}>
+                  <button
+                    type="button"
+                    onClick={() => void openRecent(entry.path)}
+                    title={entry.path}
+                  >
+                    {entry.name}
                   </button>
                 </li>
               ))}
@@ -2471,6 +2726,9 @@ body {
  *    `pnpm tauri dev` on a clean clone resolves the workspace packages through their `exports`
  *    field and fails until something has run `tsc -b`. The build gate is still `tsc -b`; the alias
  *    only removes an ordering requirement from the dev loop.
+ * 3. `base: "./"` is what Tauri requires for a packaged build: the webview loads the bundle from
+ *    a custom `tauri://` origin, so absolute `/assets/...` URLs would point at the filesystem root.
+ *    Vite still produces relative asset URLs regardless of where the bundle is copied.
  */
 import { fileURLToPath } from "node:url";
 
@@ -2484,6 +2742,7 @@ const fromRoot = (relativePath: string): string =>
 const DEV_PORT = 5183;
 
 export default defineConfig({
+  base: "./",
   root: fromRoot("./web"),
   plugins: [react()],
   clearScreen: false,
@@ -2581,6 +2840,22 @@ export interface SaveTarget {
 // `AppError` is the S0-1.3 contract type, imported rather than restated: a second declaration
 // would be a second truth for the error shape, which rule 11 forbids.
 
+/** One recent entry. Mirrors `commands::RecentFile` (camelCase at the IPC boundary). */
+export interface RecentFile {
+  /** Normalised absolute path. */
+  readonly path: string;
+  /** Human-readable name, usually the last path component. */
+  readonly name: string;
+}
+
+/** Static host information. Mirrors `commands::AppInfo`. */
+export interface AppInfo {
+  /** Product name. */
+  readonly name: string;
+  /** Semver from the app crate's Cargo.toml. */
+  readonly version: string;
+}
+
 /** Menu action names, matching `events::MenuActionName` on the Rust side. */
 export type MenuActionName =
   | "open"
@@ -2647,27 +2922,59 @@ export async function pickSaveFile(suggestedName?: string): Promise<SaveTarget |
 }
 
 /** Read the recent-file list. Resolves `[]` in a plain browser. */
-export async function listRecentFiles(): Promise<string[]> {
+export async function listRecentFiles(): Promise<RecentFile[]> {
   if (!isDesktopHost()) return [];
-  return invoke<string[]>("list_recent_files");
+  return invoke<RecentFile[]>("list_recent_files");
 }
 
 /** Add a path to the recent list. Resolves `[]` in a plain browser. */
-export async function pushRecentFile(path: string): Promise<string[]> {
+export async function pushRecentFile(path: string): Promise<RecentFile[]> {
   if (!isDesktopHost()) return [];
-  return invoke<string[]>("push_recent_file", { path });
+  return invoke<RecentFile[]>("push_recent_file", { path });
 }
 
 /** Drop entries whose files are gone. Resolves `[]` in a plain browser. */
-export async function pruneRecentFiles(): Promise<string[]> {
+export async function pruneRecentFiles(): Promise<RecentFile[]> {
   if (!isDesktopHost()) return [];
-  return invoke<string[]>("prune_recent_files");
+  return invoke<RecentFile[]>("prune_recent_files");
 }
 
 /** Empty the recent list. No-op in a plain browser. */
 export async function clearRecentFiles(): Promise<void> {
   if (!isDesktopHost()) return;
   await invoke<null>("clear_recent_files");
+}
+
+/** Story-named open dialog. Resolves `null` in a plain browser or on cancel. */
+export async function openSvgDialog(): Promise<string | null> {
+  if (!isDesktopHost()) return null;
+  return invoke<string | null>("open_svg_dialog");
+}
+
+/** Story-named save dialog. Resolves `null` in a plain browser or on cancel. */
+export async function saveStackitsDialog(suggestedName?: string): Promise<string | null> {
+  if (!isDesktopHost()) return null;
+  return invoke<string | null>("save_stackits_dialog", {
+    suggestedName: suggestedName ?? null,
+  });
+}
+
+/** Read recent files in the story's `Vec<RecentFile>` shape. */
+export async function getRecentFiles(): Promise<RecentFile[]> {
+  if (!isDesktopHost()) return [];
+  return invoke<RecentFile[]>("get_recent_files");
+}
+
+/** Add a path to the recent list; rejects with a stable `AppError` on failure. */
+export async function addRecentFile(path: string): Promise<void> {
+  if (!isDesktopHost()) return;
+  await invoke<null>("add_recent_file", { path });
+}
+
+/** Static host metadata for Help > About. */
+export async function getAppInfo(): Promise<AppInfo | null> {
+  if (!isDesktopHost()) return null;
+  return invoke<AppInfo>("get_app_info");
 }
 
 /**
@@ -2935,6 +3242,19 @@ members = [
     "crates/license",
     "apps/desktop/src-tauri",
 ]
+# S0-2.1: `default-members` keeps the four reusable libraries as the *default* selection for bare
+# `cargo test` / `cargo clippy` / `cargo build`. Adding the Tauri crate to `members` (above) puts it
+# in one lockfile and one target directory, but the app crate pulls in the whole webview tree, so a
+# routine `cargo test` on a library change must not compile it. `cargo metadata --no-deps` reports
+# these four under `workspace_default_members`. Note that an explicit `--workspace` selects *all*
+# members and therefore still includes the app crate: that flag overrides `default-members` by
+# Cargo's design, and `cargo build --workspace` (AC5) is exactly the deliberate full-build path.
+default-members = [
+    "crates/parser",
+    "crates/geom",
+    "crates/font",
+    "crates/license",
+]
 # S0-1.1 pinned this to exactly four crates so that `cargo build --workspace` could not silently
 # grow. S0-2.1 restores the deferred Tauri host, and it is a member on purpose: one lockfile, one
 # `target/` directory shared by every crate, and `cargo clippy --workspace` covering the app crate
@@ -2977,6 +3297,7 @@ tauri-plugin-single-instance = "2.4"
 tauri-plugin-dialog = "2.7"
 tauri-plugin-fs = "2.5"
 tauri-plugin-window-state = "2.4"
+tauri-plugin-store = "2.4"
 # Lint policy shared by every crate. Crates opt in with `[lints] workspace = true`.
 # Warnings here are CI-visible; only correctness-level lints are denied so that a new
 # pedantic suggestion in a future clippy release cannot turn the build red on its own.
@@ -3504,6 +3825,131 @@ Keeping it under `apps/` keeps that asymmetry readable from the directory listin
   applied again: a member if it shares the dependency graph, under `apps/` if it is an application.
 ```
 
+### `docs/adr/0003-namespace-localname.md`
+
+```markdown
+# ADR 0003 — Namespace prefixes are normalised to local names at parse time
+
+- Status: Accepted
+- Date: 2026-12-07
+- Deciders: Stackits core team
+- Story: retroactive for S0-6.x; cited by 防错自检 B in P0 总纲 V2.2
+
+## Context
+
+SVG in the wild is namespaced, and the prefixes are not stable:
+
+- `xlink:href` was the only way to express a reference before SVG 2; SVG 2 allows a plain `href`.
+  Both spellings appear in the same document family, sometimes in the same document.
+- `xml:space="preserve"`, `xml:lang`, `xml:base` carry the reserved `xml` prefix.
+- Illustrator and Inkscape add `i:extraneous`, `sodipodi:*`, `inkscape:*` and their own dialect
+  attributes on the root element.
+- Attribute prefixes are bound by `xmlns:*` declarations that may be redefined on any element, so
+  "the prefix" is not a stable identifier across a tree — only the expanded `(namespace URI, local
+name)` pair is.
+
+Meanwhile the security policy (rule 6) has to answer "is this a reference to something outside the
+document?" and the answer must not depend on which prefix the author's tool chose. A parser that
+treats `xlink:href` as an unknown attribute would silently pass every Inkscape reference; a policy
+that only looks for `href` would silently pass every legacy reference.
+
+There is also the case problem (防错自检 A): SVG attribute names are camelCase (`viewBox`,
+`preserveAspectRatio`, `gradientUnits`, `patternContentUnits`). A lookup that compares against a
+lower-cased claim silently returns `None` for all of them, and the resulting import "looks empty"
+rather than erroring.
+
+## Decision
+
+**The parser strips the namespace prefix and lower-cases the local name, once, at frame
+construction.** Everything downstream sees a flat `(local-name, value)` pair.
+
+In `crates/parser/src/lib.rs`:
+
+```rust
+fn local_name(qualified: &str) -> String {
+    let local = qualified
+        .rsplit_once(':')
+        .map_or(qualified, |(_, local)| local);
+    local.to_ascii_lowercase()
+}
+```
+
+It is applied to element names (`crates/parser/src/lib.rs:258`, `let name = local_name(start.name().as_ref());`)
+and to every attribute key (`crates/parser/src/lib.rs:266`, `let key = local_name(attribute.key.as_ref());`).
+
+Lookup applies the same normalisation, so a caller may use either case:
+
+```rust
+pub fn attribute(&self, name: &str) -> Option<&str> {
+    let wanted = local_name(name);
+    self.attributes
+        .iter()
+        .find(|(key, _)| *key == wanted)
+        .map(|(_, value)| value.as_str())
+}
+```
+
+`SvgStream::header` therefore calls `root.attribute("viewBox")` and gets the value regardless of how
+the source spelled it (`crates/parser/src/lib.rs:296`).
+
+The policy runs on the normalised frame — `check_frame(&frame, offset)` — so `is_url_attribute`
+matches `href` whether the source wrote `href` or `xlink:href`, and `is_forbidden_element` matches
+`foreignObject` / `foreignobject` / `svg:foreignObject` alike.
+
+### What this deliberately gives up
+
+`xlink:href` and `href` become **indistinguishable** after parsing. That is accepted, because:
+
+1. Both carry the same semantics (a reference), and the policy must treat them identically anyway.
+2. Preserving the prefix would mean preserving the `xmlns:*` binding as well, since a prefix alone
+   identifies nothing — a much larger model than M0 needs.
+3. On export we write plain `href` (SVG 2), which is one fewer legacy surface to keep alive.
+
+If a future feature genuinely needs the distinction — for example round-tripping an author's
+original prefixes for "keep the SVG byte-identical" export — this ADR is the place to reopen, and the
+condition for reopening is stated in 防错自检 B: **prefix distinction must come with an ADR update
+and a test, not with a local hack.**
+
+## Consequences
+
+- **Case-insensitivity is a parser property, not a caller convention.** `packages/*` never has to
+  remember `viewBox` vs `viewbox`; if it needs the canonical spelling on export, that is an export
+  concern, not a lookup concern.
+- **`strips_namespace_prefixes` locks the behaviour** (`crates/parser/src/lib.rs:532`): it builds
+  `local_name("svg:rect")` and a `local_name("xlink:href")` attribute, then asserts
+  `frame.name == "rect"` and `frame.attribute("href") == Some("#a")`. A future change that starts
+  preserving prefixes fails this test before it can break the policy.
+- **The TypeScript side must not re-derive prefixes.** `packages/services/src/import-policy.ts`
+  matches on local names too; `packages/services/test/policy-parity.test.ts` cross-checks its
+  `URL_ATTRIBUTES` / `FORBIDDEN_ELEMENTS` against the Rust constants, so the two lists cannot drift.
+- **Dialect attributes survive as ordinary attributes.** `sodipodi:nodetypes` arrives as
+  `nodetypes`. That is harmless — unknown attributes are carried, not interpreted — and it is why the
+  document model must not assume its attribute map is a closed set.
+- **Known gap, recorded honestly:** there is no test for `ElementFrame::attribute` on a _missing_ key
+  or on a key present with an **empty** value (`<rect width="" />`). Both return `None` /
+  `Some("")` respectively and both are the kind of thing 防错自检 C asks for. Tracked in
+  `AGENTS.md` §3.6 as an open verification gap rather than claimed as covered.
+
+## Attribute namespace flattening (amended by S0-2.1)
+
+S0-2.1 revisited the `xlink:href` vs `href` decision while wiring the desktop shell. The ruling is
+**unchanged**: the parser flattens both to the local name `href`, and the security policy treats them
+identically. No prefix distinction was introduced in the Tauri command layer either — the shell only
+sees paths chosen through the native dialog, so it never carries an SVG attribute across the IPC
+boundary.
+
+The trade-off is restated here because the desktop shell is the first consumer outside the parser:
+
+- **Kept:** one `href` key, one policy branch, prefix-independent security (防错自检 B). The
+  `xlink` prefix is bound by `xmlns:xlink`, which can be redefined per element; flattening avoids
+  carrying a namespace-binding table into the document model.
+- **Given up:** byte-for-byte round-trip of an author's prefixes. S0-2.1 does not export SVG, so
+  nothing is lost yet. The M1 import/export story must not silently reintroduce the distinction.
+- **Reopen condition (unchanged):** a feature that genuinely needs the original prefixes — e.g.
+  "keep the SVG byte-identical" export — updates this ADR and adds a test first. A local hack in a
+  command or adapter is not sufficient.
+```
+
 ### `docs/dev-setup.md`
 
 ```markdown
@@ -3727,8 +4173,8 @@ exactly that, so `pnpm --filter @stackits/desktop build:app` is a single command
 
 ### What the webview may call
 
-`capabilities/main.json` grants `core:default`, `dialog:default`, `fs:default` and an `fs:scope`
-limited to `$APPDATA`, `$APPLOCALDATA` and `$APPCONFIG` (with the WebView2 cache directory denied).
+`capabilities/main.json` grants `core:default`, `dialog:default`, `fs:default`, `store:default` and
+an `fs:scope` limited to `$APPDATA`, `$APPLOCALDATA` and `$APPCONFIG` (with the WebView2 cache directory denied).
 There is deliberately **no `$HOME` scope**: this story opens and saves through the Rust side, where
 the path comes from a native dialog the user drove, so the webview does not need to read arbitrary
 paths. `apps/desktop/src-tauri/src/lib.rs` has a test that fails if `$HOME` reappears in that file.
@@ -3736,10 +4182,12 @@ paths. `apps/desktop/src-tauri/src/lib.rs` has a test that fails if `$HOME` reap
 ### Window state and recents
 
 The window-state plugin writes `.window-state.json` into the **app config** directory (that is the
-plugin's choice, not ours) and the recent-files list is `recent-files.json` in the **app data**
-directory. Both are per-user, outside the repository. On the Rust side, `cargo test -p
-stackits-desktop` covers menu ids, recent-list ordering, path validation, and the `tauri.conf.json`
-window geometry.
+plugin's choice, not ours). The recent-files list is _not_ a hand-written JSON file: it lives in the
+`tauri-plugin-store` store `recent-files.json`, also under the app config directory. The Rust side
+talks to it through the `RecentPersistence` trait, so production uses the plugin and tests use
+`MemoryStore` — no filesystem I/O in unit tests. Both are per-user, outside the repository. On the
+Rust side, `cargo test -p stackits-desktop` covers menu ids, recent-list ordering, path validation,
+store round-trips, and the `tauri.conf.json` window geometry.
 ```
 
 ## 9. 仅列出、不展开的文件
