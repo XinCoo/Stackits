@@ -6,20 +6,25 @@ resolver = "3"
 # unreadable wall of "requires rustc 1.92" instead of "this version is too new for you". With it,
 # cargo picks the newest version each dependency can actually compile under 1.87.0.
 members = [
+    "crates/contracts",
     "crates/parser",
     "crates/geom",
     "crates/font",
     "crates/license",
     "apps/desktop/src-tauri",
 ]
-# S0-2.1: `default-members` keeps the four reusable libraries as the *default* selection for bare
+# S0-2.1: `default-members` keeps the reusable libraries as the *default* selection for bare
 # `cargo test` / `cargo clippy` / `cargo build`. Adding the Tauri crate to `members` (above) puts it
 # in one lockfile and one target directory, but the app crate pulls in the whole webview tree, so a
 # routine `cargo test` on a library change must not compile it. `cargo metadata --no-deps` reports
-# these four under `workspace_default_members`. Note that an explicit `--workspace` selects *all*
+# these under `workspace_default_members`. Note that an explicit `--workspace` selects *all*
 # members and therefore still includes the app crate: that flag overrides `default-members` by
-# Cargo's design, and `cargo build --workspace` (AC5) is exactly the deliberate full-build path.
+# Cargo's design, and `cargo build --workspace` is exactly the deliberate full-build path.
+#
+# S0-1.4 grew the library selection from four to five: `stackits-contracts` joined `members` and
+# `default-members`, because it is now the bottom of the crate graph that the other four build on.
 default-members = [
+    "crates/contracts",
     "crates/parser",
     "crates/geom",
     "crates/font",
@@ -30,7 +35,7 @@ default-members = [
 # `target/` directory shared by every crate, and `cargo clippy --workspace` covering the app crate
 # too. It is an *application* crate under `apps/`, not a library under `crates/` - the split is what
 # keeps "four reusable libraries" readable at a glance. See ADR 0001, "Workspace membership".
-
+#
 # The app crate is only buildable with the Tauri CLI's environment present; it still compiles as a
 # plain crate, which is what `cargo build --workspace` exercises here.
 exclude = []
@@ -43,12 +48,16 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [workspace.dependencies]
+# S0-1.4: the bottom of the crate graph. Everything below depends on it, so it is declared first.
+stackits-contracts = { path = "crates/contracts" }
 stackits-geom = { path = "crates/geom" }
 stackits-parser = { path = "crates/parser" }
 # Only the dependencies a sibling crate actually consumes live here. `stackits-font` and
 # `stackits-license` are intentionally absent: nothing depends on them yet, and cargo warns about
 # every unused workspace dependency. `stackits-parser` joined in S0-2.1, when the Tauri host started
-# reusing the contract types.
+# reusing the contract types - and S0-1.4 moved those shared types down into `stackits-contracts`,
+# which `stackits-parser` now re-exports.
+# S0-1.1: quick-xml backs the streaming SVG parser in `stackits-parser`.
 quick-xml = "0.42"
 # serde/serde_json came with S0-1.3: serde derives power the cross-language contract structs and
 # serde_json drives the bidirectional fixture tests. Both are MIT or Apache-2.0 licensed, so

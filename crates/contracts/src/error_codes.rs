@@ -1,9 +1,12 @@
-//! Canonical error codes shared by TypeScript and Rust (S0-1.3).
+//! Canonical error codes shared by TypeScript and Rust (S0-1.4).
 //!
 //! This is the Rust half of the mirror whose TypeScript half lives in
 //! `packages/shared-types/src/contracts/error-codes.ts`. The parity test
 //! `packages/shared-types/test/error-codes-parity.test.ts` parses this file as text and asserts
 //! a one-to-one match, so a code added (or deleted) on one side alone fails CI.
+//!
+//! It lived in `stackits-parser` until S0-1.4; it moved here because *every* IPC command needs an
+//! error code, and only parsing commands need a parser. See `docs/adr/0005-contracts-layering.md`.
 //!
 //! Each constant is `pub const NAME: &str = "NAME"` — keys and wire values are identical, so no
 //! translation table is needed on either side of IPC.

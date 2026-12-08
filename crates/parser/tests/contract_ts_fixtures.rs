@@ -14,9 +14,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+// S0-1.4: envelopes live in stackits-contracts, parse types in stackits-parser. This test is the
+// only place where a TypeScript-authored fixture is deserialized by Rust, so it must name both.
+use stackits_contracts::{
+    AppError, Encoding, FixturePayload, IpcRequest, IpcResponse, TransferMode,
+};
 use stackits_parser::contracts::{
-    AppError, Diagnostic, FixturePayload, FlatAst, FlatNode, IpcRequest, IpcResponse, ParseOptions,
-    ParseStats, SecurityReport, StrippedItem,
+    Diagnostic, DiagnosticLevel, FlatAst, FlatNode, ParseOptions, ParseStats, SecurityReport,
+    StrippedItem,
 };
 
 fn repo_root() -> PathBuf {
@@ -73,10 +78,7 @@ fn parse_stats_roundtrip() {
 #[test]
 fn diagnostics_roundtrip() {
     let full: Diagnostic = deserialize("diagnostic");
-    assert_eq!(
-        full.level,
-        stackits_parser::contracts::DiagnosticLevel::Warn
-    );
+    assert_eq!(full.level, DiagnosticLevel::Warn);
     assert_eq!(full.code, "PARSE_USE_CYCLE");
     assert_eq!(full.node_id, Some(17));
     assert_eq!(full.line, Some(23));
@@ -135,11 +137,8 @@ fn app_errors_roundtrip() {
 #[test]
 fn ipc_envelopes_roundtrip() {
     let request: IpcRequest<FixturePayload> = deserialize("ipc-request");
-    assert_eq!(request.encoding, stackits_parser::contracts::Encoding::Json);
-    assert_eq!(
-        request.transfer_mode,
-        Some(stackits_parser::contracts::TransferMode::Inline)
-    );
+    assert_eq!(request.encoding, Encoding::Json);
+    assert_eq!(request.transfer_mode, Some(TransferMode::Inline));
     assert_eq!(request.payload.value, 7);
 
     let ok: IpcResponse<FixturePayload> = deserialize("ipc-response-ok");

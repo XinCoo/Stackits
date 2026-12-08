@@ -13,10 +13,21 @@
 //! data parsing and node materialisation land with the import story.
 //!
 //! S0-1.3 adds the cross-language contract layer: [`contracts`] holds the serde mirrors of the
-//! TypeScript zod schemas, and [`error_codes`] holds the canonical error codes shared with TS.
+//! TypeScript zod schemas. S0-1.4 split that layer: the parse-domain types stayed in [`contracts`],
+//! while the IPC envelopes and the canonical error codes moved to the `stackits-contracts` crate,
+//! where crates that never parse anything can reach them without linking quick-xml. Both are
+//! re-exported from here so existing paths keep resolving; see `docs/adr/0005-contracts-layering.md`.
 
 pub mod contracts;
-pub mod error_codes;
+
+/// Canonical error codes, re-exported from `stackits-contracts`.
+///
+/// The definitions live in `stackits_contracts::error_codes`; this module exists only for path
+/// compatibility (`stackits_parser::error_codes::PROJECT_CORRUPT`). Prefer the contracts crate in
+/// new code, and see the ADR for when this forwarding module is expected to disappear.
+pub mod error_codes {
+    pub use stackits_contracts::error_codes::*;
+}
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 use stackits_geom::Rect;

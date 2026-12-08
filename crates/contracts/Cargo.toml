@@ -1,0 +1,19 @@
+[package]
+name = "stackits-contracts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Cross-language IPC contracts shared by every Stackits crate (S0-1.4)"
+
+# Deliberately tiny: serde and serde_json are the only dependencies. This crate is the Rust half
+# of the contract that `packages/shared-types/src/contracts` defines, and anything heavier (a
+# parser, a geometry engine, a windowing framework) would tempt someone to put domain logic here
+# and turn the shared layer back into a hub every crate has to agree with.
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

@@ -31,10 +31,15 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde_json::json;
-use stackits_parser::contracts::{
-    AppError, Diagnostic, DiagnosticLevel, Encoding, FixturePayload, FlatAst, FlatNode, IpcFailure,
-    IpcRequest, IpcResponse, IpcSuccess, ParseOptions, ParseStats, SecurityReport, StrippedItem,
+// S0-1.4: the parse-domain types stay in stackits-parser; the IPC envelopes come from the
+// contracts crate. One generator writes both so a single command refreshes the whole snapshot.
+use stackits_contracts::{
+    AppError, Encoding, FixturePayload, IpcFailure, IpcRequest, IpcResponse, IpcSuccess,
     TransferMode,
+};
+use stackits_parser::contracts::{
+    Diagnostic, DiagnosticLevel, FlatAst, FlatNode, ParseOptions, ParseStats, SecurityReport,
+    StrippedItem,
 };
 
 /// Repository root, derived from this integration test's manifest directory

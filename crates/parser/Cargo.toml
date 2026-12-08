@@ -8,9 +8,12 @@ publish.workspace = true
 description = "Streaming SVG parser and security policy for Stackits (quick-xml, non-blocking)"
 
 [dependencies]
+stackits-contracts = { workspace = true }
 stackits-geom = { workspace = true }
 quick-xml = { workspace = true }
 # S0-1.3: serde derives mirror the TypeScript zod contracts; serde_json drives fixture tests.
+# S0-1.4 keeps them here for the parse-domain structs; the IPC envelopes moved to
+# stackits-contracts, which owns its own copy of these two dependencies.
 serde = { workspace = true }
 serde_json = { workspace = true }
 [lints]

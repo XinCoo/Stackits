@@ -158,3 +158,53 @@ Keeping it under `apps/` keeps that asymmetry readable from the directory listin
   the frozen policy tables have exactly one definition (architecture rules 11 and 12).
 - Adding a sixth member later (for example a CLI) requires no new decision — it is the same rule
   applied again: a member if it shares the dependency graph, under `apps/` if it is an application.
+
+## Workspace membership, second amendment (S0-1.4)
+
+S0-2.1 left the note above: a sixth _library_ member would be “the same rule applied again”. S0-1.4
+is that case, and it changed one thing the note did not anticipate.
+
+**Before (S0-2.1):** five members (`contracts` did not exist) — `crates/parser`, `crates/geom`,
+`crates/font`, `crates/license`, `apps/desktop/src-tauri`; `default-members` held the four
+libraries.
+
+**After (S0-1.4):** six members — the same five plus `crates/contracts`; `default-members` holds
+five libraries.
+
+### Why `contracts` is a library at the _bottom_ of the graph
+
+The alternative was to leave `AppError`, `Encoding`, `IpcRequest`/`IpcResponse` and the error-code
+constants in `stackits-parser` and have `geom`/`font` depend on the parser. That is backwards: an
+IPC envelope has nothing to do with XML, and a geometry crate that links a streaming XML parser so
+it can return an error object is a dependency nobody would defend in review. Pulling the shared
+types down into a crate with no opinion about XML is the smaller graph and the honest one.
+
+The split is _partial_ on purpose: the parse-domain payloads (`FlatAst`, `FlatNode`, `Diagnostic`,
+`ParseOptions`, `ParseStats`, `SecurityReport`, `StrippedItem`) stay in `stackits-parser`, because
+they describe a parse result and only the parser can produce one. See ADR 0005 for that line and for
+the M1 trigger that would move more of it.
+
+### Why the `stackits_parser::` paths still resolve
+
+S0-2.1's host code imports `stackits_parser::contracts::AppError` and
+`stackits_parser::error_codes`. Moving the definitions without a forwarding layer would have forced
+a single commit that touches every call site — and a partially-applied move of a _contract_ is
+worse than either endpoint, because the two halves would disagree at runtime instead of at compile
+time.
+
+So `crates/parser/src/contracts.rs` re-exports the moved items and
+`crates/parser/src/lib.rs` re-exports the error-code module. Both are transitional: the doc
+comments say so, and `crates/parser/tests/contract_path_compat.rs` enforces that the re-export is a
+re-export (type identity, not a look-alike wrapper). The paths can be deleted in M1 once every call
+site has been repointed; until then they are the migration, not a second definition.
+
+### Consequences
+
+- `default-members` grew from four to five, so a bare `cargo test` now also runs the contract crate
+  — which is correct: it has tests, and they are the cheapest ones in the workspace.
+- The dependency graph gained one edge per library crate (`→ stackits-contracts`) and lost the
+  _implied_ edge from `geom`/`font` to `stackits-parser` that the rejected option would have
+  created. Net: fewer, narrower edges.
+- `apps/desktop` gained `stackits-geom` and `stackits-font` as dependencies for the S0-1.4 probes.
+  Those probes are the only reason the edges exist, and they are what makes the two skeleton crates
+  more than dead code: `geom_ping` / `font_ping` are reachable from the webview, proven by test.

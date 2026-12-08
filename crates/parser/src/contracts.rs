@@ -1,4 +1,4 @@
-//! Serde mirrors of the TypeScript zod contracts (S0-1.3).
+//! Serde mirrors of the TypeScript zod contracts (S0-1.3, split in S0-1.4).
 //!
 //! Every public struct/enum here corresponds one-to-one with a schema in
 //! `packages/shared-types/src/contracts/`. Both sides use `deny_unknown_fields` (zod `.strict()`),
@@ -7,10 +7,30 @@
 //! Field names on the wire are `camelCase` via `#[serde(rename_all = "camelCase")]`, matching the
 //! TypeScript object keys. `Option` fields that TS marks `.optional()` use
 //! `skip_serializing_if + default` so an absent value stays absent rather than becoming `null`.
-//! The one deliberate exception is `FlatNode::text`, which TS marks `.nullable()` 鈥?that one must
+//! The one deliberate exception is `FlatNode::text`, which TS marks `.nullable()` — that one must
 //! serialize as an explicit `null`, so no skip attribute is applied.
+//!
+//! # Scope (S0-1.4)
+//!
+//! This module now holds **only the parse-domain** contracts: [`ParseOptions`], [`ParseStats`],
+//! [`FlatAst`], [`FlatNode`], [`Diagnostic`], [`DiagnosticLevel`], [`StrippedItem`],
+//! [`SecurityReport`]. The IPC envelopes ([`AppError`], [`Encoding`], [`TransferMode`],
+//! [`IpcRequest`], [`IpcResponse`], …) moved to `stackits-contracts`, because every command needs
+//! them and only parse commands need a parser. They are re-exported below so that
+//! `stackits_parser::contracts::AppError` keeps resolving — see
+//! `docs/adr/0005-contracts-layering.md` for the forwarding policy and its expiry condition.
 
 use serde::{Deserialize, Serialize};
+
+/// IPC envelope types, re-exported from `stackits-contracts`.
+///
+/// These are the same items, not copies: a single definition lives in the `stackits-contracts`
+/// crate and both sides of the boundary name it. Re-exporting here keeps every existing
+/// `stackits_parser::contracts::<IpcType>` path compiling through M0.
+pub use stackits_contracts::{
+    AppError, Encoding, FixturePayload, IpcFailure, IpcRequest, IpcResponse, IpcSuccess,
+    TransferMode,
+};
 
 /// Options accepted by the parse worker. Mirror of `ParseOptionsSchema`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,7 +75,7 @@ pub enum DiagnosticLevel {
 pub struct Diagnostic {
     /// Severity.
     pub level: DiagnosticLevel,
-    /// Stable machine-readable code (see `crate::error_codes`).
+    /// Stable machine-readable code (see `stackits_contracts::error_codes`).
     pub code: String,
     /// Human-readable description.
     pub message: String,
@@ -120,94 +140,4 @@ pub struct FlatAst {
     pub diagnostics: Vec<Diagnostic>,
     /// Security policy outcome.
     pub security: SecurityReport,
-}
-
-/// Structured IPC error. Mirror of `AppErrorSchema`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AppError {
-    /// Canonical error code.
-    pub code: String,
-    /// Human-readable description.
-    pub message: String,
-    /// Untrusted diagnostic payload; TS types it as `unknown`.
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub detail: Option<serde_json::Value>,
-}
-
-/// Wire encoding. Mirror of `EncodingSchema`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Encoding {
-    /// JSON (the only implemented encoding in S0-1.3).
-    Json,
-    /// MessagePack (M1 integration point).
-    Msgpack,
-    /// bincode (M1 integration point).
-    Bincode,
-}
-
-/// Transfer mode. Mirror of `TransferModeSchema`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum TransferMode {
-    /// Payload is carried in a single message.
-    Inline,
-    /// Payload is split across numbered chunks.
-    Chunked,
-}
-
-/// Request envelope. Mirror of `IpcRequestSchema`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct IpcRequest<P> {
-    /// Encoding used for the payload.
-    pub encoding: Encoding,
-    /// Chunking mode; absent means inline.
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub transfer_mode: Option<TransferMode>,
-    /// Command-specific payload.
-    pub payload: P,
-}
-
-/// Successful response branch of `IpcResponse<P>`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct IpcSuccess<P> {
-    /// Discriminator; `true` on the success branch.
-    pub ok: bool,
-    /// Command-specific payload.
-    pub data: P,
-}
-
-/// Failed response branch of `IpcResponse<P>`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct IpcFailure {
-    /// Discriminator; `false` on the failure branch.
-    pub ok: bool,
-    /// Structured error.
-    pub error: AppError,
-}
-
-/// Response envelope. Mirror of `IpcResponseSchema` (a zod discriminated union).
-///
-/// `serde(untagged)` mirrors `discriminatedUnion("ok")`: the `ok` field plus the presence of
-/// `data` vs `error` selects the branch.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum IpcResponse<P> {
-    /// Successful response.
-    Success(IpcSuccess<P>),
-    /// Failed response.
-    Failure(IpcFailure),
-}
-
-/// Minimal concrete payload used by the envelope fixtures. Not part of the public contract;
-/// it exists only so the generic `IpcRequest<P>` / `IpcResponse<P>` can be exercised in JSON.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FixturePayload {
-    /// Arbitrary scalar used to make the envelope round-trip observable.
-    pub value: u64,
 }
