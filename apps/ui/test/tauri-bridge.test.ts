@@ -20,7 +20,13 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { MENU_EVENT, toAppError, type MenuActionName } from "../src/tauri-bridge.js";
+import {
+  fontPing,
+  geomPing,
+  MENU_EVENT,
+  toAppError,
+  type MenuActionName,
+} from "../src/tauri-bridge.js";
 
 const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const EVENTS_RS = `${REPO_ROOT}apps/desktop/src-tauri/src/events.rs`;
@@ -179,5 +185,15 @@ describe("toAppError", () => {
 
     expect(error.code).toBe("IPC_INVALID_ARG");
     expect(error.message).toBe("The host returned an unrecognised error");
+  });
+});
+
+describe("crate probes (S0-1.4)", () => {
+  it("are inert outside a host rather than throwing", async () => {
+    // `invoke` is never reached when `probeHost()` says no, so the probes resolve `null` in a plain
+    // browser. Asserting that keeps the "every command has a non-host answer" rule honest for the
+    // two commands that return a bare string rather than a list.
+    expect(await geomPing()).toBeNull();
+    expect(await fontPing()).toBeNull();
   });
 });

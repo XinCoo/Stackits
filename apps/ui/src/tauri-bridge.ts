@@ -198,3 +198,20 @@ export async function onMenuEvent(
     handler(event.payload);
   });
 }
+
+/**
+ * Call the `stackits-geom` reachability probe (S0-1.4).
+ *
+ * Resolves `null` in a plain browser, matching every other command here: the shell must not have to
+ * ask whether a host exists before asking a question of it.
+ */
+export async function geomPing(): Promise<string | null> {
+  if (!isDesktopHost()) return null;
+  return invoke<string>("geom_ping");
+}
+
+/** Call the `stackits-font` reachability probe (S0-1.4). Resolves `null` in a plain browser. */
+export async function fontPing(): Promise<string | null> {
+  if (!isDesktopHost()) return null;
+  return invoke<string>("font_ping");
+}

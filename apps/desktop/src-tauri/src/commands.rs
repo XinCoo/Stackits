@@ -26,6 +26,7 @@ use crate::menu::{self, MenuAction};
 use crate::paths;
 use crate::recent;
 use crate::state::AppState;
+use stackits_geom::Vec2;
 use stackits_parser::contracts::AppError;
 
 /// Entry in the recent list as seen by the frontend. Field names are camelCase at the IPC boundary.
@@ -343,6 +344,48 @@ pub fn contract_probe() -> serde_json::Value {
         "maxRecent": recent::MAX_RECENT,
     })
 }
+/// Prove `stackits-geom` is callable from the host (S0-1.4).
+///
+/// The story asks for a command that returns `String`, so this is a probe rather than an API: it
+/// exercises the two functions the crate is meant to be used through — the flattened identity matrix
+/// (rule 3) and a point-set bounding box — and reports their results. A crate that compiles but
+/// cannot be reached from the webview would pass `cargo build` and still be dead code.
+#[tauri::command]
+#[must_use]
+pub fn geom_ping() -> String {
+    let identity = stackits_geom::matrix_identity();
+    let bounds = stackits_geom::bounds_of_points(&[Vec2::new(0.0, 0.0), Vec2::new(4.0, 2.0)]);
+    let bounds_text = bounds.map_or_else(
+        || "none".to_string(),
+        |[x, y, width, height]| format!("x={x} y={y} w={width} h={height}"),
+    );
+    // Rendered from the slice rather than destructured into `a`..`f`: the six names would all be
+    // single characters, which reads worse than the array order (rule 3 fixes that order as
+    // a, b, c, d, e, f) and needs a lint exception to say so.
+    let coefficients = identity
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!("stackits-geom ok: identity=[{coefficients}] bounds=({bounds_text})")
+}
+
+/// Prove `stackits-font` is callable from the host (S0-1.4).
+///
+/// Uses the empty-byte path deliberately: it is the one branch that must answer without a font file,
+/// so the probe stays hermetic and runs the same on every machine. The returned text states the
+/// result rather than asserting it, because a probe is meant to be readable in a log.
+#[tauri::command]
+#[must_use]
+pub fn font_ping() -> String {
+    let has_a = stackits_font::has_glyph(&[], 'A');
+    let checked = stackits_font::has_glyph_checked(&[], 'A');
+    let checked_text = match checked {
+        Ok(value) => format!("ok({value})"),
+        Err(error) => format!("err({})", error.code),
+    };
+    format!("stackits-font ok: has_glyph(empty, 'A')={has_a} checked={checked_text}")
+}
 
 /// Rebuild the menu from `recents`, ignoring the error.
 ///
@@ -425,5 +468,22 @@ mod tests {
         let json = serde_json::to_value(&entry).unwrap();
         assert_eq!(json["path"], serde_json::json!("C:\\figures\\panel-a.svg"));
         assert_eq!(json["name"], serde_json::json!("panel-a.svg"));
+    }
+    #[test]
+    fn geom_ping_reports_the_identity_and_the_bounds() {
+        let text = geom_ping();
+        assert!(text.starts_with("stackits-geom ok:"));
+        assert!(text.contains("identity=[1 0 0 1 0 0]"), "got {text}");
+        assert!(text.contains("w=4"), "got {text}");
+        assert!(text.contains("h=2"), "got {text}");
+    }
+
+    #[test]
+    fn font_ping_reports_no_glyph_for_empty_bytes() {
+        let text = font_ping();
+        assert!(text.starts_with("stackits-font ok:"));
+        assert!(text.contains("has_glyph(empty, 'A')=false"), "got {text}");
+        // The checked variant reports the stable code, never the message (rule 12).
+        assert!(text.contains("err(IPC_INVALID_ARG)"), "got {text}");
     }
 }

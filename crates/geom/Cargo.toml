@@ -8,6 +8,12 @@ publish.workspace = true
 description = "Affine geometry, bounding boxes, and reversible path simplification for Stackits"
 
 [dependencies]
-
+# S0-1.4: kurbo supplies the affine/rect/point primitives. It is Apache-2.0 OR MIT, and it is
+# deliberately used *behind* project-owned types (`Mat2D`, `Bounds`, `[f64; 4]`) rather than
+# re-exported, so the public API of this crate does not change when kurbo does.
+kurbo = { workspace = true }
+# S0-1.4: geometry entry points return `AppError` on the IPC boundary, and that error type now lives
+# in the contracts crate rather than in the parser.
+stackits-contracts = { workspace = true }
 [lints]
 workspace = true

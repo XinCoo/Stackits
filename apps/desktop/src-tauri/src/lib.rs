@@ -149,6 +149,9 @@ pub fn run() -> tauri::Result<()> {
             commands::get_recent_files,
             commands::add_recent_file,
             commands::get_app_info,
+            // S0-1.4: reachability probes for the two new skeleton crates.
+            commands::geom_ping,
+            commands::font_ping,
         ])
         .run(tauri::generate_context!())
 }

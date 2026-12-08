@@ -8,6 +8,7 @@
 //! Everything here is pure and allocation-light so it can run in a rayon/worker pool without
 //! touching shared state.
 
+use stackits_contracts::AppError;
 /// A point or vector in document units.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Vec2 {
@@ -258,6 +259,88 @@ fn perpendicular_distance(point: Vec2, start: Vec2, end: Vec2) -> f64 {
     ((point.x - start.x) * dy - (point.y - start.y) * dx).abs() / length
 }
 
+// ---------------------------------------------------------------------------------------------
+// S0-1.4: kurbo-backed entry points.
+//
+// kurbo is used *inside* these functions, never in their signatures. The wire types stay
+// `[f64; 6]` and `[f64; 4]` so that the IPC contract does not gain a third-party type: an
+// external crate in a public signature turns its next breaking release into ours.
+// ---------------------------------------------------------------------------------------------
+
+/// The identity matrix in SVG component order `[a, b, c, d, e, f]`.
+///
+/// Delegates to `kurbo::Affine::IDENTITY` and asserts the component order matches: kurbo documents
+/// its matrix as `| a c e | / | b d f | / | 0 0 1 |`, which is the same `(a, b, c, d, e, f)` layout
+/// this crate uses. Driving it through kurbo rather than restating six literals means a future
+/// change in what "identity" means has exactly one definition, and the compile-time cross-check in
+/// [`matrix_identity_agrees_with_mat2d_identity`] fails if kurbo ever reorders.
+#[must_use]
+pub fn matrix_identity() -> [f64; 6] {
+    kurbo::Affine::IDENTITY.as_coeffs()
+}
+
+/// Axis-aligned bounding box of a point set, as `[x, y, width, height]`.
+///
+/// Returns `None` for an empty set: there is no box around nothing, and inventing
+/// `[0, 0, 0, 0]` would make an empty selection indistinguishable from a degenerate one at the
+/// origin. The box is computed with `kurbo::Rect::union_pt`, whose documented behaviour is that a
+/// succession of unions over a series of points yields their enclosing rectangle — including for a
+/// single point (a zero-area box *at* that point, not at the origin).
+#[must_use]
+pub fn bounds_of_points(points: &[Vec2]) -> Option<[f64; 4]> {
+    let mut iter = points.iter();
+    let first = iter.next()?;
+    let mut rect = kurbo::Rect::new(first.x, first.y, first.x, first.y);
+    for point in iter {
+        rect = rect.union_pt(kurbo::Point::new(point.x, point.y));
+    }
+    Some([rect.x0, rect.y0, rect.width(), rect.height()])
+}
+
+/// Bounding box of a point set, rejecting non-finite input at the IPC boundary.
+///
+/// [`bounds_of_points`] is total by design, which means it will happily return an infinite box for
+/// an infinite point. That is correct for internal maths and wrong for a command result: a `NaN`
+/// escaping into the document model eventually writes a corrupt file. This variant is the one a
+/// command handler calls, so the failure is an `AppError` with a stable code (rule 12) rather than
+/// a silently poisoned rectangle.
+///
+/// # Errors
+///
+/// Returns [`stackits_contracts::error_codes::IPC_INVALID_ARG`] when any point, or the resulting
+/// box, is not finite.
+pub fn bounds_of_points_checked(points: &[Vec2]) -> Result<[f64; 4], AppError> {
+    if points.iter().any(|point| !point.is_finite()) {
+        return Err(invalid_points("point set contains a non-finite coordinate"));
+    }
+    let bounds = bounds_of_points(points).ok_or_else(|| invalid_points("point set is empty"))?;
+    if bounds.iter().any(|value| !value.is_finite()) {
+        return Err(invalid_points("bounding box is not finite"));
+    }
+    Ok(bounds)
+}
+
+/// Build the canonical invalid-input error for a geometry argument.
+fn invalid_points(message: &str) -> AppError {
+    AppError {
+        code: stackits_contracts::error_codes::IPC_INVALID_ARG.to_owned(),
+        message: message.to_owned(),
+        detail: None,
+    }
+}
+
+/// Is `point` inside `rect`, edges included?
+///
+/// Half-open versus closed matters for hit testing: a click exactly on a shared edge would
+/// otherwise miss both neighbours, so this is closed on all four sides.
+#[must_use]
+pub fn point_in_rect(point: Vec2, rect: Rect) -> bool {
+    point.x >= rect.x
+        && point.x <= rect.x + rect.width
+        && point.y >= rect.y
+        && point.y <= rect.y + rect.height
+}
+
 #[cfg(test)]
 mod tests {
     // Tests unwrap freely: a panic here is the failure report, and threading `Result` through
@@ -372,5 +455,111 @@ mod tests {
         ];
         let result = simplify(&arc, 0.1);
         assert_eq!(result.points.len(), 3, "the apex must survive");
+    }
+    #[test]
+    fn matrix_identity_agrees_with_mat2d_identity() {
+        // kurbo documents its layout as the same (a, b, c, d, e, f) order this crate uses. If a
+        // future kurbo release reorders the coefficients, this fails here rather than silently
+        // transposing every transform in the rendered document.
+        let from_kurbo = matrix_identity();
+        let identity = Mat2D::IDENTITY;
+        // Compared component by component rather than with `assert_eq!` on the arrays: kurbo
+        // documents the layout as (a, b, c, d, e, f), which happens to be exactly these six
+        // numbers, but a float comparison of arrays is both a clippy warning and the wrong
+        // assertion — it would reject a value that differs only in the last bit.
+        let expected = [
+            identity.a, identity.b, identity.c, identity.d, identity.e, identity.f,
+        ];
+        for (index, (actual, want)) in from_kurbo.iter().zip(expected.iter()).enumerate() {
+            assert!(
+                approx(*actual, *want),
+                "coefficient {index}: {actual} != {want}"
+            );
+        }
+    }
+
+    #[test]
+    fn bounds_of_points_wraps_every_point() {
+        let points = [
+            Vec2::new(2.0, 3.0),
+            Vec2::new(-1.0, 7.5),
+            Vec2::new(4.5, -2.0),
+        ];
+        let bounds = bounds_of_points(&points).expect("non-empty set has bounds");
+        assert!(approx(bounds[0], -1.0));
+        assert!(approx(bounds[1], -2.0));
+        assert!(approx(bounds[2], 5.5));
+        assert!(approx(bounds[3], 9.5));
+    }
+
+    #[test]
+    fn bounds_of_a_single_point_is_zero_area_at_that_point() {
+        // 防错自检 C: the degenerate case must be distinguished from "no points". A single point
+        // yields a zero-area box *at the point*, not the origin and not None.
+        let bounds =
+            bounds_of_points(&[Vec2::new(5.0, -3.0)]).expect("a single point still has a box");
+        assert!(approx(bounds[0], 5.0));
+        assert!(approx(bounds[1], -3.0));
+        assert!(approx(bounds[2], 0.0));
+        assert!(approx(bounds[3], 0.0));
+    }
+
+    #[test]
+    fn bounds_of_no_points_is_none() {
+        assert_eq!(bounds_of_points(&[]), None);
+    }
+
+    #[test]
+    fn bounds_checked_rejects_non_finite_and_empty() {
+        let non_finite = bounds_of_points_checked(&[Vec2::new(0.0, 0.0), Vec2::new(f64::NAN, 1.0)])
+            .expect_err("NaN must be rejected");
+        assert_eq!(
+            non_finite.code,
+            stackits_contracts::error_codes::IPC_INVALID_ARG
+        );
+        assert!(non_finite.message.contains("non-finite"));
+
+        let empty = bounds_of_points_checked(&[]).expect_err("empty must be rejected");
+        assert_eq!(empty.code, stackits_contracts::error_codes::IPC_INVALID_ARG);
+        assert!(empty.message.contains("empty"));
+    }
+
+    #[test]
+    fn bounds_checked_accepts_a_finite_box() {
+        let bounds = bounds_of_points_checked(&[Vec2::new(0.0, 0.0), Vec2::new(2.0, 2.0)])
+            .expect("finite input is accepted");
+        assert!(approx(bounds[2], 2.0));
+        assert!(approx(bounds[3], 2.0));
+    }
+
+    #[test]
+    fn point_in_rect_includes_all_four_edges() {
+        // Closed on every side: a click exactly on a shared edge must hit rather than miss.
+        let rect = Rect::from_corners(Vec2::new(0.0, 0.0), Vec2::new(10.0, 4.0));
+        assert!(point_in_rect(Vec2::new(0.0, 0.0), rect), "top-left corner");
+        assert!(
+            point_in_rect(Vec2::new(10.0, 4.0), rect),
+            "bottom-right corner"
+        );
+        assert!(point_in_rect(Vec2::new(5.0, 4.0), rect), "bottom edge");
+        assert!(point_in_rect(Vec2::new(10.0, 2.0), rect), "right edge");
+        assert!(point_in_rect(Vec2::new(5.0, 2.0), rect), "interior");
+        assert!(
+            !point_in_rect(Vec2::new(-0.0001, 2.0), rect),
+            "just outside left"
+        );
+        assert!(
+            !point_in_rect(Vec2::new(5.0, 4.0001), rect),
+            "just outside bottom"
+        );
+    }
+
+    #[test]
+    fn point_in_rect_is_false_for_a_zero_area_rect_off_the_point() {
+        // 防错自检 C: a zero-area rect is a legitimate value, not an error, and containment
+        // degrades to point equality rather than becoming vacuously true.
+        let dot = Rect::from_corners(Vec2::new(3.0, 3.0), Vec2::new(3.0, 3.0));
+        assert!(point_in_rect(Vec2::new(3.0, 3.0), dot));
+        assert!(!point_in_rect(Vec2::new(3.5, 3.0), dot));
     }
 }

@@ -27,6 +27,8 @@ import type { ReactElement } from "react";
 import { HeadlessBackend } from "@stackits/renderer";
 import {
   bootEditor,
+  fontPing,
+  geomPing,
   getRecentFiles,
   isDesktopHost,
   onMenuEvent,
@@ -125,6 +127,22 @@ export function App(): ReactElement {
   useEffect(() => {
     void refreshRecents();
   }, [refreshRecents]);
+
+  // S0-1.4 (AC3): call both crate probes once on mount and print the answers. This is the whole
+  // point of the probes — they prove the two new Rust crates are reachable from the webview, and a
+  // silent failure here is exactly what a console line makes visible. Inert in a plain browser.
+  useEffect(() => {
+    void (async (): Promise<void> => {
+      try {
+        const [geom, font] = await Promise.all([geomPing(), fontPing()]);
+        if (geom !== null) console.info(`[stackits] geom ping: ${geom}`);
+        if (font !== null) console.info(`[stackits] font ping: ${font}`);
+      } catch (error) {
+        const appError = toAppError(error);
+        console.error("[stackits] crate probe failed", appError.code, appError.message);
+      }
+    })();
+  }, []);
 
   useEffect(() => {
     let unsubscribe: (() => void) | null = null;

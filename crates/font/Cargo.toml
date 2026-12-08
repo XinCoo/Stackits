@@ -8,6 +8,11 @@ publish.workspace = true
 description = "Font metrics queries for Stackits scientific figure text (offline, no system font enumeration)"
 
 [dependencies]
+# S0-1.4: real font-table interrogation. allsorts is Apache-2.0 (rule 10 permits it); the workspace
+# dependency disables default features so the pure-Rust flate2 backend is used and no C toolchain is
+# required on any build host.
+allsorts = { workspace = true }
+stackits-contracts = { workspace = true }
 stackits-geom = { workspace = true }
 
 [lints]

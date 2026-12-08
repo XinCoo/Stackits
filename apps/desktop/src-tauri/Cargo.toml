@@ -33,6 +33,10 @@ serde_json = { workspace = true }
 # S0-2.1: the app crate reuses the S0-1.3 contract types (architecture rule 12 - one error shape
 # across the IPC boundary) and the frozen policy tables, so the parser is a dependency, not a copy.
 stackits-parser = { workspace = true }
+# S0-1.4: `geom_ping` / `font_ping` exist so the two new skeleton crates are proven callable from
+# the host, not merely compiled. Both are MIT/Apache-2.0 (rule 10).
+stackits-geom = { workspace = true }
+stackits-font = { workspace = true }
 
 [lints]
 workspace = true

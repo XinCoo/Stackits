@@ -7,7 +7,17 @@
 //!
 //! S0-1.1 ships the metric model and a metrics table for the two fonts we bundle (Helvetica-metric
 //! and Arial-metric compatible). Glyph outline loading lands with the text-rendering story.
+//!
+//! S0-1.4 adds real glyph-table interrogation through `allsorts`: [`has_glyph`] answers "does this
+//! font file actually contain this character" from the bytes alone, with no system font enumeration
+//! and no canvas. That is the question the import validator needs (rule 6's sibling problem: a
+//! label set in a face the document does not carry renders as tofu on another machine).
+//! Shaping, kerning, and outline extraction still land with the text-rendering story.
 
+use allsorts::binary::read::ReadScope;
+use allsorts::font::{Font, MatchingPresentation};
+use allsorts::font_data::FontData;
+use stackits_contracts::AppError;
 use stackits_geom::Rect;
 
 /// Horizontal advance of one character, in 1/1000 em (the AFM unit).
@@ -170,6 +180,70 @@ pub struct StyleCheck {
     pub role: TextRole,
     /// Rendered size in points.
     pub size_pt: f64,
+}
+
+// ---------------------------------------------------------------------------------------------
+// S0-1.4: glyph presence, from font bytes only.
+// ---------------------------------------------------------------------------------------------
+
+/// Does `font_bytes` contain a glyph for `ch`?
+///
+/// This is intentionally *false* on every failure path — empty input, truncated data, an unknown
+/// container, a font without a `cmap`, or a character mapped to `.notdef` (glyph index 0). The
+/// caller's question is "will this character render", and a damaged font answers it the same way an
+/// absent glyph does: it will not. Returning `Result` here would force every caller to invent a
+/// policy for corrupt files at the point where they only want a boolean.
+///
+/// Use [`has_glyph_checked`] on the IPC boundary, where a corrupt font *is* worth an error code.
+///
+/// Only the WinAnsi/Unicode `cmap` is consulted; `ch` is not shaped and no variation selector is
+/// applied. That is the whole check for "is this character in this file".
+#[must_use]
+pub fn has_glyph(font_bytes: &[u8], ch: char) -> bool {
+    lookup_glyph_index(font_bytes, ch).is_some_and(|index| index != 0)
+}
+
+/// [`has_glyph`], with unreadable font data reported as an `AppError`.
+///
+/// # Errors
+///
+/// Returns [`stackits_contracts::error_codes::IPC_INVALID_ARG`] when `font_bytes` is empty or is
+/// not a font this build can read. A *readable* font lacking the glyph is `Ok(false)`, not an
+/// error: absence of a glyph is an answer, not a failure.
+pub fn has_glyph_checked(font_bytes: &[u8], ch: char) -> Result<bool, AppError> {
+    if font_bytes.is_empty() {
+        return Err(font_error("font data is empty"));
+    }
+    lookup_glyph_index(font_bytes, ch)
+        .map(|index| index != 0)
+        .ok_or_else(|| font_error("font data could not be parsed"))
+}
+
+/// Shared `parse` wrapper: `Some(glyph_index)` only when the font parsed and the lookup ran.
+///
+/// allsorts reports parse failures as `ParseError`/`ReadWriteError`; both are collapsed into `None`
+/// here because the public surface is a tri-state (parsed + found, parsed + missing, unparsable)
+/// and the two error enums are not part of this crate's contract.
+fn lookup_glyph_index(font_bytes: &[u8], ch: char) -> Option<u16> {
+    let scope = ReadScope::new(font_bytes);
+    // Explicit turbofish: `ReadScope::read` is generic over `ReadBinaryDep`, and the blanket impl for
+    // `ReadBinary` gives every type two candidate instantiations, so inference alone cannot pick
+    // `FontData` here.
+    let font_data = scope.read::<FontData<'_>>().ok()?;
+    let provider = font_data.table_provider(0).ok()?;
+    let mut font = Font::new(provider).ok()?;
+    let (glyph_index, _variation) =
+        font.lookup_glyph_index(ch, MatchingPresentation::NotRequired, None);
+    Some(glyph_index)
+}
+
+/// Build the canonical invalid-argument error for a font argument.
+fn font_error(message: &str) -> AppError {
+    AppError {
+        code: stackits_contracts::error_codes::IPC_INVALID_ARG.to_owned(),
+        message: message.to_owned(),
+        detail: None,
+    }
 }
 
 fn helvetica_advance(ch: char) -> AdvanceWidth {
@@ -423,5 +497,32 @@ mod tests {
         assert_eq!((rect.x, rect.y), (10.0, 20.0));
         assert!(rect.width > 0.0);
         assert!(rect.height > 0.0);
+    }
+    #[test]
+    fn empty_font_bytes_has_no_glyph() {
+        // 防错自检 C: empty input must be answered explicitly. A zero-length slice reaches
+        // ReadScope::new happily, so without this test the failure would surface as whatever
+        // allsorts happens to return for a magic-byte read on an empty buffer.
+        assert!(!has_glyph(&[], 'A'));
+        assert!(!has_glyph(&[], '\u{4E2D}'));
+    }
+
+    #[test]
+    fn empty_font_bytes_is_an_invalid_argument() {
+        let error = has_glyph_checked(&[], 'A').expect_err("empty font data must be rejected");
+        assert_eq!(error.code, stackits_contracts::error_codes::IPC_INVALID_ARG);
+        assert!(error.message.contains("empty"));
+    }
+
+    #[test]
+    fn garbage_font_bytes_has_no_glyph() {
+        // 防错自检 C: "present but unreadable" is a different case from "absent". Both must be
+        // false, and neither may panic — the bytes are attacker-controlled input from a file.
+        assert!(!has_glyph(b"not a font at all", 'A'));
+        assert!(!has_glyph(&[0x00, 0x01, 0x00, 0x00], 'A'));
+        let error = has_glyph_checked(b"not a font at all", 'A')
+            .expect_err("unparsable data must be reported on the checked path");
+        assert_eq!(error.code, stackits_contracts::error_codes::IPC_INVALID_ARG);
+        assert!(error.message.contains("parsed"));
     }
 }
