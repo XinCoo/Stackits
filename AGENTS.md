@@ -98,7 +98,7 @@ E. CLI参数解析：--key=value 与 --key value 都支持；未知参数、缺�
 | 12 稳定错误码      | `packages/shared-types/src/contracts/error-codes.ts`（`ERROR_CODES`）⇄ `crates/contracts/src/error_codes.rs`（唯一 Rust 定义，parser 不自行声明）                                       | `packages/shared-types/test/error-codes-parity.test.ts`               |
 | 13 边界需证据      | 新增跨语言边界的 Story 必附契约测试 + 性能数据                                                                                                                                         | Story 自检表                                                          |
 | IPC 边界（S0-2.1）    | 宿主命令 `apps/desktop/src-tauri/src/{errors,commands,events}.rs` ⇄ 前端桥 `apps/ui/src/tauri-bridge.ts`；错误一律 `stackits_contracts::AppError`（经 `stackits_parser::contracts` 同名转发），不另造错误类型 | `apps/ui/test/tauri-bridge.test.ts`（命令名与菜单 action 双向对齐）    |
-| 只经宿主可达（S0-1.4） | `geom_ping`/`font_ping` 命令 ⇄ `tauri-bridge.ts` 封装 ⇄ `App.tsx` 挂载调用；新增 crate 若编译通过但不可调用即视为死代码 | `cargo metadata --no-deps`（members 6 / default 5）+ `pnpm test`      |
+| 只经宿主可达（S0-1.4） | `geom_ping`/`font_ping` 命令 ⇄ `tauri-bridge.ts` 封装 ⇄ `App.tsx` 挂载调用；新增 crate 若编译通过但不可调用即视为死代码 | `cargo metadata --no-deps`（members 6 / default 5）+ `cargo test -p stackits-desktop --test probes_ipc`（真实分发器，含“未注册命令必须失败”的反向对照）+ `pnpm test` |
 
 ### 3.3 门禁清单（收尾必跑）
 
