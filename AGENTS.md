@@ -84,6 +84,7 @@ E. CLI参数解析：--key=value 与 --key value 都支持；未知参数、缺�
 | S0-1.4-A    | 契约上提：新建 `stackits-contracts`，parser 保留 `pub use` 转发           | `6c4b010` |
 | S0-1.4-B    | geom(kurbo)/font(allsorts) 骨架 + `geom_ping`/`font_ping` 宿主可达性探针   | `07cf14c` |
 | S0-2.2      | 统一 IPC 基座：Rust `ipc/*`、TS `invoke`/`client`、DebugPanel、`tracing` 共享日志、双向 fixtures | `824fa79` |
+| S0-3.1      | 应用外壳：三栏可拖拽布局、深浅主题、快捷键注册表、三 store（app/doc/history）、DebugPanel 挂载 | 本次提交 |
 ### 3.2 规则落点（改代码前先看这里）
 
 | 硬规则             | 落点                                                                                                                                                                                   | 门禁                                                                  |
@@ -100,6 +101,7 @@ E. CLI参数解析：--key=value 与 --key value 都支持；未知参数、缺�
 | IPC 边界（S0-2.1）    | 宿主命令 `apps/desktop/src-tauri/src/{errors,commands,events}.rs` ⇄ 前端桥 `apps/ui/src/tauri-bridge.ts`；错误一律 `stackits_contracts::AppError`（经 `stackits_parser::contracts` 同名转发），不另造错误类型 | `apps/ui/test/tauri-bridge.test.ts`（命令名与菜单 action 双向对齐）    |
 | 只经宿主可达（S0-1.4） | `geom_ping`/`font_ping` 命令 ⇄ `tauri-bridge.ts` 封装 ⇄ `App.tsx` 挂载调用；新增 crate 若编译通过但不可调用即视为死代码 | `cargo metadata --no-deps`（members 6 / default 5）+ `cargo test -p stackits-desktop --test probes_ipc`（真实分发器，含“未注册命令必须失败”的反向对照）+ `pnpm test` |
 | IPC 基座（S0-2.2） | `apps/desktop/src-tauri/src/ipc/{mod,error,encoding,transfer,commands}.rs`（`AppResult<T>`、json 完整、msgpack/bincode 与 chunked 返回稳定错误码）；`packages/services/src/ipc/{invoke,client}.ts`（传输层 + 四客户端方法）；`apps/ui/src/tauri-bridge.ts` 改为调用 `invokeCommand`；`apps/ui/web/DebugPanel.tsx` | `apps/desktop/src-tauri/tests/ipc_substrate.rs`（真实分发器 11 测试，含 `source=ui`/`source=rs` 日志文件断言与未注册命令反向对照）+ `packages/services/test/ipc.test.ts`（20 测试）+ `pnpm depcheck:arch` |
+| 外壳与状态（S0-3.1） | `packages/core/src/shortcuts.ts`（`ShortcutRegistry`/`parseCombo`/`formatCombo`/`comboFromEvent`，纯逻辑无 DOM）；`apps/ui/src/stores/{app,document,history,editor-stores}.ts`（文档模型唯一真相的读取点，`open` 先 `history.reset` 再 `setDoc`）；`apps/ui/src/{storage,theme}.ts`、`layout/metrics.ts`（策略与纯函数）；`apps/ui/src/shortcuts/bindings.ts`（`SHELL_SHORTCUTS` 7 条）；`apps/ui/web/{App.tsx,layout/AppShell.tsx,layout/Splitter.tsx}`（React 树，只经 store 读） | `pnpm verify`（lint/format/depcheck/build/两条 vitest 链）+ `apps/ui/web/test/app-shell.test.tsx`（17 测试）+ `apps/ui/test/storage.test.ts` + `packages/core/test/shortcuts.test.ts` |
 ### 3.3 门禁清单（收尾必跑）
 
 ```
@@ -126,7 +128,7 @@ cargo test --workspace
 | PDF = printpdf                                        | 尚未引入任何 PDF 依赖（S0-1.1 文档里的 pdf-lib 说法作废）                                                                                                        | M5 导出 Story                                      |
 | geom(kurbo) / font(allsorts) / license(ed25519-dalek) | geom 已接 kurbo 0.13、font 已接 allsorts 0.17（`flate2_rust` 特性）；license 仍是空 `[dependencies]` | license 待 M6 许可 Story                           |
 | Konva 依赖                                            | `packages/renderer` 只依赖 `@stackits/shared-types`，尚无 konva                                                                                                  | S0-5.2                                             |
-| React 18 + Vite + Zustand                             | React 18.3.1 + Vite 8.4.1 已接入（`apps/ui/web` + `vite.config.ts`）；**Zustand 尚无**                                                                            | S0-3.1（状态层）                                   |
+| React 18 + Vite + Zustand                             | React 18.3.1 + Vite 8.4.1 + **Zustand 5** 均已接入：`apps/ui/web` 为 React 树，`apps/ui/src/stores/*` 为 vanilla store（`zustand/vanilla`，可在 Node 下单测） | 已完成（S0-3.1）                                   |
 | Tauri 2 壳                                            | **已落地**：`apps/desktop/src-tauri`（窗口/菜单/对话框/最近文件/窗口状态）；菜单点击是事件而非命令                                                                 | 已完成（S0-2.1）                                   |
 | `apps/desktop/src-tauri` 作为 workspace 成员           | **已加入**：`members` 六项（含 `crates/contracts`），`default-members` 五项（不含桌面壳）；ADR 0001 追加两次演进（S0-2.1：4→5；S0-1.4：5→6）                            | 已完成（S0-1.4）                                   |
 

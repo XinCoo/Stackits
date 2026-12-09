@@ -1,19 +1,52 @@
 /*
- * Placeholder shell styles (S0-2.1).
+ * Shell styles (S0-3.1).
  *
- * No design system yet: S0-3.1 brings the three-pane layout, the real toolbar and the dark mode
- * tokens. What is here exists so the window is legible and the flex layout can be eyeballed — a
- * canvas host that collapses to zero height would make the AC1 "empty window opens" check useless.
+ * ## One input for theming
+ *
+ * `WebThemeProvider` resolves the preference (light / dark / system) in JS and writes the *resolved*
+ * value to `data-theme` on `<html>`. So the rules below key off `[data-theme="dark"]` and nothing else;
+ * there is deliberately no `@media (prefers-color-scheme: dark)` block in this file. A media query and
+ * an explicit user choice are two sources for one value, and CSS cannot rank them -- which is how
+ * "I picked light" ends up looking dark on a dark desktop.
+ *
+ * The pre-React state (before the provider's first effect) is the `:root` block, i.e. light. A single
+ * frame of light before a dark preference applies is not worth a synchronous head script.
+ *
+ * ## Why the pane row is a grid
+ *
+ * The splitter owns two pixel columns and the canvas claims the rest via `minmax(0, 1fr)`. With flex
+ * the canvas host would need an explicit `flex-basis` and would still be able to overflow the window
+ * when both panes are at their maximum; a grid column with `minmax(0, ...)` cannot.
  */
 
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
+
   --bg: #f6f7f9;
   --panel: #ffffff;
+  --panel-alt: #fbfcfd;
   --ink: #1c2430;
   --muted: #6b7684;
   --line: #d8dde4;
   --accent: #244a7a;
+  --danger: #b3261e;
+  --splitter: #e6e9ee;
+  --splitter-active: #9fb4cd;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #14181d;
+  --panel: #1c2229;
+  --panel-alt: #191f25;
+  --ink: #e6eaef;
+  --muted: #98a2ae;
+  --line: #2b333c;
+  --accent: #6f9ad0;
+  --danger: #ff8a80;
+  --splitter: #262e37;
+  --splitter-active: #4d6a8c;
 }
 
 * {
@@ -21,9 +54,10 @@
 }
 
 html,
-body {
-  margin: 0;
+body,
+#app {
   height: 100%;
+  margin: 0;
 }
 
 body {
@@ -35,23 +69,26 @@ body {
     "Segoe UI",
     sans-serif;
   font-size: 13px;
-}
-
-#app,
-.shell {
-  height: 100%;
+  /* The shell is the only scroll container in the app; the window itself never scrolls. */
+  overflow: hidden;
 }
 
 .shell {
   display: flex;
   flex-direction: column;
+  height: 100%;
+  background: var(--bg);
+  color: var(--ink);
 }
+
+/* ---- top bar ------------------------------------------------------------------------------ */
 
 .shell__bar {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
+  flex: 0 0 auto;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
 }
@@ -59,107 +96,185 @@ body {
 .shell__title {
   font-weight: 600;
   letter-spacing: 0.02em;
-  margin-right: 8px;
 }
 
-.shell__bar button,
-.shell__side button {
+.shell__doc {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 40ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.shell__dirty {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.shell__bar-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.shell__theme {
+  margin-left: auto;
+}
+
+button {
   font: inherit;
   color: inherit;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 4px;
-  padding: 4px 10px;
+  padding: 3px 9px;
   cursor: pointer;
 }
 
-.shell__bar button:hover,
-.shell__side button:hover {
+button:hover:not(:disabled) {
   border-color: var(--accent);
+  color: var(--accent);
 }
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ---- three-pane row ---------------------------------------------------------------------- */
 
 .shell__body {
-  display: flex;
-  flex: 1;
+  display: grid;
+  /* Overridden inline from the store: `<left>px 5px minmax(0,1fr) 5px <right>px`. */
+  grid-template-columns: 240px 5px minmax(0, 1fr) 5px 300px;
+  flex: 1 1 auto;
   min-height: 0;
+  /*
+   * No `overflow: hidden` here: the splitters are 5px wide and a focus ring on them would be clipped.
+   * The panes below clip their own content instead.
+   */
 }
 
-.shell__canvas {
-  flex: 1;
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--panel);
+}
+
+.pane--left {
+  border-right: 1px solid var(--line);
+}
+
+.pane--right {
+  border-left: 1px solid var(--line);
+  overflow-y: auto;
+}
+
+.pane--canvas {
+  background: var(--bg);
+  padding: 12px;
+}
+
+.pane__title {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-alt);
+}
+
+.pane__hint {
+  margin: 10px 12px;
+  color: var(--muted);
+}
+
+.canvas-host {
+  flex: 1 1 auto;
   display: grid;
   place-items: center;
-  margin: 16px;
+  min-height: 0;
   border: 1px dashed var(--line);
   border-radius: 6px;
   background: var(--panel);
 }
 
-.shell__hint,
-.shell__muted {
-  color: var(--muted);
+/* ---- splitter ---------------------------------------------------------------------------- */
+
+.splitter {
+  position: relative;
+  cursor: col-resize;
+  background: var(--splitter);
+  /* A 5px target is thin; the hit area is widened with a pseudo-element rather than by growing the
+     column, which would show as a visible gap. */
+  touch-action: none;
+  user-select: none;
 }
 
-.shell__side {
-  width: 320px;
-  padding: 12px 16px;
-  border-left: 1px solid var(--line);
-  background: var(--panel);
-  overflow-y: auto;
+.splitter::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  right: -3px;
 }
 
-.shell__side h2 {
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--muted);
-  margin: 12px 0 6px;
+.splitter:hover,
+.splitter:focus-visible {
+  background: var(--splitter-active);
+  outline: none;
 }
 
-.shell__side ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.splitter:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* ---- status bar -------------------------------------------------------------------------- */
+
+.shell__status {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  padding: 4px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 11px;
 }
 
-.shell__side li button {
-  width: 100%;
-  text-align: left;
+.shell__sep {
+  opacity: 0.5;
+}
+
+.shell__path {
+  font-family: ui-monospace, "Cascadia Mono", monospace;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.shell__path {
-  font-family: ui-monospace, "Cascadia Mono", monospace;
-  font-size: 11px;
-  word-break: break-all;
-  margin: 0;
+.shell__warning {
+  color: var(--danger);
 }
 
-.shell__status {
-  padding: 6px 12px;
-  border-top: 1px solid var(--line);
-  background: var(--panel);
-  color: var(--muted);
-}
+/* ---- IPC debug strip (S0-2.2, living in the right pane) ---------------------------------- */
 
-/*
- * IPC debug panel (S0-2.2).
- *
- * It sits below the shell body and above the status line *because* it is a diagnostic strip, not a
- * pane: it must not take height from the canvas, and it must stay visible while the user opens files.
- * A fixed position would cover the status line it reports into, so it is a normal flex child with a
- * capped height and its own scroll.
- */
 .debug {
   border-top: 1px solid var(--line);
-  background: var(--panel);
+  background: var(--panel-alt);
   padding: 8px 12px;
-  max-height: 40vh;
-  overflow-y: auto;
+  margin-top: 12px;
 }
 
 .debug__bar {
@@ -170,39 +285,34 @@ body {
 }
 
 .debug__title {
+  margin: 0 6px 0 0;
   font-size: 11px;
+  font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--muted);
-  margin: 0 6px 0 0;
 }
 
 .debug__bar button {
-  font: inherit;
-  color: inherit;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  padding: 3px 9px;
-  cursor: pointer;
+  padding: 2px 8px;
+  font-size: 11px;
 }
 
-.debug__bar button:hover:not(:disabled) {
-  border-color: var(--accent);
-}
-
-.debug__bar button:disabled {
-  opacity: 0.55;
-  cursor: default;
+.debug__muted {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .debug__line {
   margin: 8px 0 0;
+  font-size: 11px;
 }
 
 .debug__message {
   margin: 4px 0 0;
   color: var(--muted);
+  font-size: 11px;
 }
 
 .debug__value {
@@ -221,33 +331,5 @@ body {
 
 .debug__result--error .debug__line strong,
 .debug__result--error code {
-  color: #b3261e;
-}
-
-.shell__status--error {
-  color: #b3261e;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #14181d;
-    --panel: #1c2229;
-    --ink: #e6eaef;
-    --muted: #98a2ae;
-    --line: #2b333c;
-    --accent: #6f9ad0;
-  }
-
-  .shell__status--error {
-    color: #ff8a80;
-  }
-
-  .debug__value {
-    background: #10161c;
-  }
-
-  .debug__result--error .debug__line strong,
-  .debug__result--error code {
-    color: #ff8a80;
-  }
+  color: var(--danger);
 }

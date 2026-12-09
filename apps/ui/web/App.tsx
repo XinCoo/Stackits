@@ -1,246 +1,83 @@
 /**
- * The placeholder editor shell (S0-2.1).
+ * The application root (S0-3.1).
  *
- * This is a *host* story, not an editor story: the goal is to prove the window, the menu, the
- * dialogs, the recent list and the window geometry work end to end against a real Tauri runtime.
- * The React tree is therefore one screen with no state library — Zustand arrives with the real
- * three-pane layout in S0-3.1, and inventing a store here would only have to be thrown away.
+ * Owns the two things that must exist exactly once per window and must survive a re-render: the store
+ * bundle and the theme/media-query wiring. Everything visual below it is {@link AppShell}.
  *
- * What it does do honestly:
- * * boots a real session through `bootEditor` so the renderer seam is exercised on every launch
- *   (the backend is `HeadlessBackend` until Konva lands in S0-5.2, which is exactly what the seam
- *   is for);
- * * shows the recent list the Rust host owns, and lets a click re-open an entry;
- * * prints the chosen path to the console, which is the AC2 evidence;
- * * reports every host error by `code`, never by parsing `message` (architecture rule 12).
+ * ## Why the stores are created here and not in `main.tsx`
  *
- * `no-console` is off for this file on purpose: S0-2.1's acceptance evidence for the dialog and
- * menu wiring is literally "the path shows up in the frontend console", so the calls are the test
- * harness, not stray debugging.
+ * `main.tsx` creates the React root; this component creates the session. Keeping them apart means a
+ * test can mount `<App/>` on its own and get a complete, isolated editor — no shared module state, no
+ * leaked `localStorage` subscription between files. The one thing `App` must not do is re-create the
+ * bundle on a re-render, so it is built inside a lazy `useState` initialiser with no dependencies.
+ *
+ * ## StrictMode and the store lifetime
+ *
+ * React 18's `StrictMode` mounts, unmounts and remounts every component in development, which means
+ * the effect that detaches persistence runs once before the "real" mount. `dispose()` only removes the
+ * store's `subscribe` callback — it does not clear state — so the bundle keeps its document and its
+ * persisted preferences across that cycle. Creating the bundle in a `useState` initialiser (rather
+ * than in an effect) is what makes the second mount reuse the first mount's stores instead of
+ * rebuilding them from `localStorage`.
  */
 
-/* eslint-disable no-console -- console output is the AC2 evidence for this story */
-
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactElement } from "react";
 
 import { HeadlessBackend } from "@stackits/renderer";
-import {
-  bootEditor,
-  fontPing,
-  geomPing,
-  getRecentFiles,
-  isDesktopHost,
-  onMenuEvent,
-  pickOpenFile,
-  pickSaveFile,
-  pruneRecentFiles,
-  pushRecentFile,
-  toAppError,
-  type EditorSession,
-  type MenuEventPayload,
-  type RecentFile,
-} from "@stackits/ui";
+import { bootEditor, createEditorStores, probeStorage } from "@stackits/ui";
+import type { EditorStores } from "@stackits/ui";
 
 import { DebugPanel } from "./DebugPanel.js";
-/** Host element the renderer mounts into. */
-const CANVAS_HOST_ID = "stackits-canvas";
+import { AppShell } from "./layout/AppShell.js";
+import { EditorStoresProvider, WebThemeProvider } from "./stores-context.js";
 
-/** One line of feedback for the user. */
-interface StatusLine {
-  readonly tone: "info" | "error";
-  readonly text: string;
+/**
+ * Build the store bundle once per mount.
+ *
+ * @returns The bundle, with persistence attached to `localStorage` when it is usable.
+ */
+function useStores(): EditorStores {
+  const [stores] = useState<EditorStores>(() => {
+    // `probeStorage` returns `null` when the webview refuses storage (private mode, a locked-down
+    // profile); the stores then run in memory and the status bar says so. Passing `window.localStorage`
+    // directly would throw a `SecurityError` at construction instead.
+    const storage = probeStorage(typeof window === "undefined" ? null : window.localStorage);
+    return createEditorStores({ storage });
+  });
+
+  // One session, created for its document — deliberately *not* mounted into the DOM. The canvas host
+  // is a plain `div` in this story; S0-5.2 attaches the renderer to it. Booting here keeps the
+  // renderer seam exercised on every launch, which is the only reason it earns its place.
+  useEffect(() => {
+    const session = bootEditor({
+      hostId: "stackits-canvas",
+      backend: new HeadlessBackend(),
+      documentName: "Untitled",
+      pagePreset: "single-column",
+    });
+
+    stores.open(session.document, null);
+
+    return (): void => {
+      session.renderer.unmount();
+      stores.close();
+      stores.dispose();
+    };
+  }, [stores]);
+
+  return stores;
 }
 
-/** The placeholder shell. */
+/** The editor application. */
 export function App(): ReactElement {
-  const [recents, setRecents] = useState<readonly RecentFile[]>([]);
-  const [status, setStatus] = useState<StatusLine>({
-    tone: "info",
-    text: isDesktopHost() ? "Ready" : "Running outside Tauri — host features are inert",
-  });
-  const [openedPath, setOpenedPath] = useState<string | null>(null);
-
-  const session: EditorSession = useMemo(
-    () =>
-      bootEditor({
-        hostId: CANVAS_HOST_ID,
-        backend: new HeadlessBackend(),
-        documentName: "Untitled",
-        pagePreset: "single-column",
-      }),
-    [],
-  );
-
-  const refreshRecents = useCallback(async (): Promise<void> => {
-    try {
-      setRecents(await pruneRecentFiles());
-    } catch (error) {
-      const appError = toAppError(error);
-      setStatus({ tone: "error", text: `${appError.code}: ${appError.message}` });
-    }
-  }, []);
-
-  const openFile = useCallback(async (): Promise<void> => {
-    try {
-      const picked = await pickOpenFile();
-      if (picked === null) {
-        // A plain browser, or the user cancelled: both are non-events, not errors.
-        return;
-      }
-      // AC2: the chosen path is visible in the frontend console.
-      console.info("[stackits] open", picked.path, `(${picked.extension})`);
-      setOpenedPath(picked.path);
-      setStatus({ tone: "info", text: `Opened ${picked.path}` });
-      setRecents(await getRecentFiles());
-    } catch (error) {
-      const appError = toAppError(error);
-      console.error("[stackits] open failed", appError.code, appError.message);
-      setStatus({ tone: "error", text: `${appError.code}: ${appError.message}` });
-    }
-  }, []);
-
-  const openRecent = useCallback(async (path: string): Promise<void> => {
-    try {
-      const updated = await pushRecentFile(path);
-      console.info("[stackits] open recent", path);
-      setOpenedPath(path);
-      setStatus({ tone: "info", text: `Opened ${path}` });
-      setRecents(updated);
-    } catch (error) {
-      const appError = toAppError(error);
-      setStatus({ tone: "error", text: `${appError.code}: ${appError.message}` });
-    }
-  }, []);
-
-  const saveFile = useCallback(async (): Promise<void> => {
-    try {
-      const target = await pickSaveFile("Untitled.stackits");
-      if (target === null) return;
-      console.info("[stackits] save", target.path, target.overwrote ? "(overwrote)" : "(new)");
-      setStatus({ tone: "info", text: `Would save to ${target.path}` });
-    } catch (error) {
-      const appError = toAppError(error);
-      setStatus({ tone: "error", text: `${appError.code}: ${appError.message}` });
-    }
-  }, []);
-
-  useEffect(() => {
-    void refreshRecents();
-  }, [refreshRecents]);
-
-  // S0-1.4 (AC3): call both crate probes once on mount and print the answers. This is the whole
-  // point of the probes — they prove the two new Rust crates are reachable from the webview, and a
-  // silent failure here is exactly what a console line makes visible. Inert in a plain browser.
-  useEffect(() => {
-    void (async (): Promise<void> => {
-      try {
-        const [geom, font] = await Promise.all([geomPing(), fontPing()]);
-        if (geom !== null) console.info(`[stackits] geom ping: ${geom}`);
-        if (font !== null) console.info(`[stackits] font ping: ${font}`);
-      } catch (error) {
-        const appError = toAppError(error);
-        console.error("[stackits] crate probe failed", appError.code, appError.message);
-      }
-    })();
-  }, []);
-
-  useEffect(() => {
-    let unsubscribe: (() => void) | null = null;
-    let cancelled = false;
-
-    void (async (): Promise<void> => {
-      const listener = await onMenuEvent((payload: MenuEventPayload) => {
-        switch (payload.action) {
-          case "open":
-            void openFile();
-            break;
-          case "open-recent":
-            if (payload.path !== undefined) void openRecent(payload.path);
-            break;
-          case "save":
-          case "save-as":
-            void saveFile();
-            break;
-          case "undo":
-          case "redo":
-          case "zoom-in":
-          case "zoom-out":
-          case "zoom-fit":
-            setStatus({ tone: "info", text: `Menu: ${payload.action} (editor arrives in M1)` });
-            break;
-          case "about":
-            setStatus({ tone: "info", text: "Stackits 0.1.0 — offline SVG editor for figures" });
-            break;
-        }
-        console.info("[stackits] menu", payload.id);
-      });
-      if (cancelled) {
-        listener();
-        return;
-      }
-      unsubscribe = listener;
-    })();
-
-    return () => {
-      cancelled = true;
-      unsubscribe?.();
-    };
-  }, [openFile, openRecent, saveFile]);
+  const stores = useStores();
 
   return (
-    <main className="shell">
-      <header className="shell__bar">
-        <span className="shell__title">Stackits</span>
-        <button type="button" onClick={() => void openFile()}>
-          Open
-        </button>
-        <button type="button" onClick={() => void saveFile()}>
-          Save
-        </button>
-        <button type="button" onClick={() => void refreshRecents()}>
-          Refresh recents
-        </button>
-      </header>
-
-      <section className="shell__body">
-        <div id={CANVAS_HOST_ID} className="shell__canvas" aria-label="Canvas host">
-          <p className="shell__hint">
-            Canvas host — {session.document.canvas.width}×{session.document.canvas.height} units
-          </p>
-        </div>
-
-        <aside className="shell__side">
-          <h2>Recent</h2>
-          {recents.length === 0 ? (
-            <p className="shell__muted">No recent files</p>
-          ) : (
-            <ul>
-              {recents.map((entry) => (
-                <li key={entry.path}>
-                  <button
-                    type="button"
-                    onClick={() => void openRecent(entry.path)}
-                    title={entry.path}
-                  >
-                    {entry.name}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {openedPath === null ? null : (
-            <>
-              <h2>Current</h2>
-              <p className="shell__path">{openedPath}</p>
-            </>
-          )}
-        </aside>
-      </section>
-
-      <DebugPanel />
-
-      <footer className={`shell__status shell__status--${status.tone}`}>{status.text}</footer>
-    </main>
+    <EditorStoresProvider stores={stores}>
+      <WebThemeProvider>
+        <AppShell rightPanelExtra={<DebugPanel />} />
+      </WebThemeProvider>
+    </EditorStoresProvider>
   );
 }

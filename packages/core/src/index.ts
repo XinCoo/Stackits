@@ -8,4 +8,5 @@
  */
 
 export * from "./ids.js";
+export * from "./shortcuts.js";
 export * from "./traversal.js";
