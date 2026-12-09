@@ -83,7 +83,7 @@ E. CLI参数解析：--key=value 与 --key value 都支持；未知参数、缺�
 | S0-2.1      | Tauri 2 壳：第五个 workspace 成员、菜单/对话框/最近文件/窗口状态         | `7cde25e` |
 | S0-1.4-A    | 契约上提：新建 `stackits-contracts`，parser 保留 `pub use` 转发           | `6c4b010` |
 | S0-1.4-B    | geom(kurbo)/font(allsorts) 骨架 + `geom_ping`/`font_ping` 宿主可达性探针   | `07cf14c` |
-
+| S0-2.2      | 统一 IPC 基座：Rust `ipc/*`、TS `invoke`/`client`、DebugPanel、`tracing` 共享日志、双向 fixtures | `824fa79` |
 ### 3.2 规则落点（改代码前先看这里）
 
 | 硬规则             | 落点                                                                                                                                                                                   | 门禁                                                                  |
@@ -99,7 +99,7 @@ E. CLI参数解析：--key=value 与 --key value 都支持；未知参数、缺�
 | 13 边界需证据      | 新增跨语言边界的 Story 必附契约测试 + 性能数据                                                                                                                                         | Story 自检表                                                          |
 | IPC 边界（S0-2.1）    | 宿主命令 `apps/desktop/src-tauri/src/{errors,commands,events}.rs` ⇄ 前端桥 `apps/ui/src/tauri-bridge.ts`；错误一律 `stackits_contracts::AppError`（经 `stackits_parser::contracts` 同名转发），不另造错误类型 | `apps/ui/test/tauri-bridge.test.ts`（命令名与菜单 action 双向对齐）    |
 | 只经宿主可达（S0-1.4） | `geom_ping`/`font_ping` 命令 ⇄ `tauri-bridge.ts` 封装 ⇄ `App.tsx` 挂载调用；新增 crate 若编译通过但不可调用即视为死代码 | `cargo metadata --no-deps`（members 6 / default 5）+ `cargo test -p stackits-desktop --test probes_ipc`（真实分发器，含“未注册命令必须失败”的反向对照）+ `pnpm test` |
-
+| IPC 基座（S0-2.2） | `apps/desktop/src-tauri/src/ipc/{mod,error,encoding,transfer,commands}.rs`（`AppResult<T>`、json 完整、msgpack/bincode 与 chunked 返回稳定错误码）；`packages/services/src/ipc/{invoke,client}.ts`（传输层 + 四客户端方法）；`apps/ui/src/tauri-bridge.ts` 改为调用 `invokeCommand`；`apps/ui/web/DebugPanel.tsx` | `apps/desktop/src-tauri/tests/ipc_substrate.rs`（真实分发器 11 测试，含 `source=ui`/`source=rs` 日志文件断言与未注册命令反向对照）+ `packages/services/test/ipc.test.ts`（20 测试）+ `pnpm depcheck:arch` |
 ### 3.3 门禁清单（收尾必跑）
 
 ```
