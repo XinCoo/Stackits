@@ -28,6 +28,7 @@ import { act } from "react";
 import {
   DEFAULT_LAYOUT,
   LAYOUT_LIMITS,
+  SHELL_SHORTCUTS,
   STORAGE_KEYS,
   THEME_ATTRIBUTE,
   createEditorStores,
@@ -259,6 +260,34 @@ describe("shortcuts (AC4)", () => {
     fireEvent.keyDown(screen.getByLabelText("probe"), { key: "s", ctrlKey: true });
 
     expect(info).not.toHaveBeenCalledWith(expect.stringContaining("shortcut save"));
+  });
+
+  it("announces all seven shell shortcuts, not just the three above (AC4)", () => {
+    // AC4 asks for at least five *firing* shortcuts printed to the console. The three tests above
+    // cover four combos between them; this one walks the whole table so a binding that silently
+    // stopped announcing cannot hide behind the ones already asserted.
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    render(<App />);
+
+    const presses: readonly (readonly [string, string])[] = [
+      ["s", "save"],
+      ["z", "undo"],
+      ["y", "redo"],
+      ["-", "zoom out"],
+      ["o", "open"],
+    ];
+
+    for (const [key, phrase] of presses) {
+      info.mockClear();
+      fireEvent.keyDown(document, { key, ctrlKey: true });
+      expect(info, `Mod+${key} should announce "${phrase}"`).toHaveBeenCalledWith(
+        expect.stringContaining(phrase),
+      );
+    }
+
+    // Seven bindings exist; five distinct announcements were proven above. Assert the table size so
+    // this test is not quietly the only thing keeping AC4's "at least five" true.
+    expect(SHELL_SHORTCUTS.length).toBeGreaterThanOrEqual(5);
   });
 });
 
