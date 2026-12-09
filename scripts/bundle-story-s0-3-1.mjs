@@ -58,6 +58,7 @@ const groups = [
     files: [
       "packages/core/test/shortcuts.test.ts",
       "apps/ui/test/storage.test.ts",
+      "apps/ui/test/style-tokens.test.ts",
       "apps/ui/web/test/app-shell.test.tsx",
     ],
   },
