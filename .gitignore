@@ -67,3 +67,6 @@ desktop.ini
 *.log
 npm-debug.log*
 pnpm-debug.log*
+
+# Scratch files used to pass a multi-line commit message to `git commit -F`
+.git-msg*.txt
