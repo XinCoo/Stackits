@@ -3291,6 +3291,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "stackits-contracts",
  "stackits-font",
  "stackits-geom",
  "stackits-parser",
@@ -3301,6 +3302,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-store",
  "tauri-plugin-window-state",
+ "tracing",
 ]
 
 [[package]]

@@ -34,8 +34,8 @@ use serde_json::json;
 // S0-1.4: the parse-domain types stay in stackits-parser; the IPC envelopes come from the
 // contracts crate. One generator writes both so a single command refreshes the whole snapshot.
 use stackits_contracts::{
-    AppError, Encoding, FixturePayload, IpcFailure, IpcRequest, IpcResponse, IpcSuccess,
-    TransferMode,
+    AppError, AppInfo, EchoArgs, EchoResult, Encoding, FixturePayload, IpcFailure, IpcRequest,
+    IpcResponse, IpcSuccess, TransferMode,
 };
 use stackits_parser::contracts::{
     Diagnostic, DiagnosticLevel, FlatAst, FlatNode, ParseOptions, ParseStats, SecurityReport,
@@ -229,11 +229,35 @@ fn generate_rust_contract_fixtures() {
     );
     write_fixture(
         &dir,
-        "app-error-minimal",
-        &AppError {
-            code: "LICENSE_NOT_IMPLEMENTED".to_owned(),
-            message: "licensing arrives in M1".to_owned(),
-            detail: None,
+        "app-info",
+        &AppInfo {
+            name: "Stackits".to_owned(),
+            version: "0.1.0".to_owned(),
+        },
+    );
+    write_fixture(
+        &dir,
+        "echo-args-null",
+        &EchoArgs {
+            payload: serde_json::Value::Null,
+        },
+    );
+    write_fixture(
+        &dir,
+        "echo-args-nested",
+        &EchoArgs {
+            payload: json!({
+                "empty": {},
+                "list": [1, 2, 3],
+                "deep": { "a": { "b": { "c": [null, true, "x"] } } },
+            }),
+        },
+    );
+    write_fixture(
+        &dir,
+        "echo-result-null",
+        &EchoResult {
+            payload: serde_json::Value::Null,
         },
     );
     write_fixture(

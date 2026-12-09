@@ -37,6 +37,10 @@ stackits-parser = { workspace = true }
 # the host, not merely compiled. Both are MIT/Apache-2.0 (rule 10).
 stackits-geom = { workspace = true }
 stackits-font = { workspace = true }
+# S0-2.2: the IPC substrate's Rust half needs the contract crate directly (it already reached the
+# app through `stackits-parser`'s re-export) and the `tracing` facade for `source=rs` records.
+stackits-contracts = { workspace = true }
+tracing = { workspace = true }
 
 [dev-dependencies]
 # S0-1.4 (AC3): `tauri`'s `test` feature ships `MockRuntime`, which lets `tests/probes_ipc.rs` push

@@ -23,5 +23,13 @@ pub const PROJECT_INTEGRITY: &str = "PROJECT_INTEGRITY";
 pub const PROJECT_CORRUPT: &str = "PROJECT_CORRUPT";
 /// An IPC request carried an invalid argument.
 pub const IPC_INVALID_ARG: &str = "IPC_INVALID_ARG";
+/// An IPC payload asked for an encoding that is not wired up yet (only `json` is).
+pub const IPC_ENCODING_NOT_IMPLEMENTED: &str = "IPC_ENCODING_NOT_IMPLEMENTED";
+/// An IPC envelope asked for a transfer mode that is not wired up yet (only `inline` is).
+pub const IPC_TRANSFER_NOT_IMPLEMENTED: &str = "IPC_TRANSFER_NOT_IMPLEMENTED";
 /// A licence operation was requested before the licensing story is implemented.
 pub const LICENSE_NOT_IMPLEMENTED: &str = "LICENSE_NOT_IMPLEMENTED";
+/// The log file could not be opened at start-up, so a frontend record has nowhere to go.
+///
+/// Distinct from `IPC_INVALID_ARG`: the caller's arguments are fine, the host's disk is not.
+pub const LOG_SINK_UNAVAILABLE: &str = "LOG_SINK_UNAVAILABLE";

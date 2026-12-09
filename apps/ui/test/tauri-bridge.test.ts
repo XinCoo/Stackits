@@ -31,6 +31,7 @@ import {
 const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const EVENTS_RS = `${REPO_ROOT}apps/desktop/src-tauri/src/events.rs`;
 const COMMANDS_RS = `${REPO_ROOT}apps/desktop/src-tauri/src/commands.rs`;
+const IPC_COMMANDS_RS = `${REPO_ROOT}apps/desktop/src-tauri/src/ipc/commands.rs`;
 const LIB_RS = `${REPO_ROOT}apps/desktop/src-tauri/src/lib.rs`;
 const BRIDGE_TS = `${REPO_ROOT}apps/ui/src/tauri-bridge.ts`;
 
@@ -92,12 +93,22 @@ function registeredCommands(): string[] {
 /**
  * Extract the command names the bridge actually invokes.
  *
- * @returns The identifiers passed to `invoke`.
+ * Since S0-2.2 the bridge reaches the host two ways, and both count:
+ *
+ * * `invoke<T>("name")` — the raw Tauri call, now used only to bind the transport itself;
+ * * `invokeCommand<T>("name")` — the shell's business calls, which route through
+ *   `@stackits/services`'s transport.
+ *
+ * Matching only the first form would have found zero commands after the rewire and made the
+ * registration check pass vacuously — the exact failure 防错自检 D warns about. The `[^>]*` in each
+ * pattern is a single capture group (index 1) holding the command name.
+ *
+ * @returns The identifiers passed to either call form.
  */
 function invokedCommands(): string[] {
   const source = readText(BRIDGE_TS);
   const names: string[] = [];
-  const call = /invoke<[^>]*>\(\s*"([a-z0-9_]+)"/g;
+  const call = /(?:invokeCommand|invoke)<[^>]*>\(\s*"([a-z0-9_]+)"/g;
   for (const match of source.matchAll(call)) {
     const name = match[1];
     if (name !== undefined) names.push(name);
@@ -139,12 +150,16 @@ describe("command registration", () => {
     expect(missing).toEqual([]);
   });
 
-  it("declares each invoked command in commands.rs", () => {
-    const source = readText(COMMANDS_RS);
+  it("declares each invoked command in a Rust command module", () => {
+    // Business commands live in `commands.rs`; the S0-2.2 substrate commands live in
+    // `ipc/commands.rs`. Both are real modules of the same crate, so the check searches both
+    // rather than forcing the substrate commands into an unrelated file.
+    const sources = [readText(COMMANDS_RS), readText(IPC_COMMANDS_RS)];
     for (const name of invokedCommands()) {
       // Sync and async commands are both legal; what matters is the `pub fn` + name + `(` sequence.
       const declaration = new RegExp(`pub (?:async )?fn ${name}\\(`, "u");
-      expect(declaration.test(source), `${name} should be a #[tauri::command]`).toBe(true);
+      const found = sources.some((source) => declaration.test(source));
+      expect(found, `${name} should be a #[tauri::command]`).toBe(true);
     }
   });
 });

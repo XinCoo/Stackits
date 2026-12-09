@@ -1,7 +1,8 @@
 ﻿/**
  * Canonical error codes shared by TypeScript and Rust (S0-1.3).
  *
- * This table is the TS half of the mirror; `crates/parser/src/error_codes.rs` is the Rust half.
+ * This table is the TS half of the mirror; `crates/contracts/src/error_codes.rs` is the Rust
+ * half (it moved out of `stackits-parser` in S0-1.4, see ADR 0005).
  * `packages/shared-types/test/error-codes-parity.test.ts` parses that file as text and asserts a
  * one-to-one match, so adding a code on one side without the other fails CI.
  *
@@ -21,7 +22,10 @@ export const ERROR_CODES = {
   PROJECT_INTEGRITY: "PROJECT_INTEGRITY",
   PROJECT_CORRUPT: "PROJECT_CORRUPT",
   IPC_INVALID_ARG: "IPC_INVALID_ARG",
+  IPC_ENCODING_NOT_IMPLEMENTED: "IPC_ENCODING_NOT_IMPLEMENTED",
+  IPC_TRANSFER_NOT_IMPLEMENTED: "IPC_TRANSFER_NOT_IMPLEMENTED",
   LICENSE_NOT_IMPLEMENTED: "LICENSE_NOT_IMPLEMENTED",
+  LOG_SINK_UNAVAILABLE: "LOG_SINK_UNAVAILABLE",
 } as const;
 
 /** Union of every canonical error code. */

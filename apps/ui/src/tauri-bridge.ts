@@ -12,16 +12,55 @@
  *    derived from the Rust source because a code generator is a bigger machine than one file of
  *    literal types; the contract test in `apps/desktop/test/bridge.test.ts` is what keeps them
  *    aligned, and `contract_probe` is the runtime cross-check.
- * 3. **Turn a rejected invoke into a typed error.** Tauri rejects with whatever the command returned
- *    in `Err`, which for this crate is always the S0-1.3 `AppError` (rule 12). The frontend branches
- *    on `code` and never parses `message`.
+ * 3. **Turn a rejected invoke into a typed error.** Business calls now go through
+ *    `@stackits/services`'s `invokeCommand`, which normalises any rejection into an `AppIpcError`
+ *    with a stable `code` (rule 12). The frontend branches on `code` and never parses `message`.
+ *
+ * ## Position in the IPC stack (S0-2.2)
+ *
+ * This module is the *business* half of the frontend's IPC surface; `packages/services/src/ipc/`
+ * is the transport half:
+ *
+ * ```
+ * App.tsx / DebugPanel.tsx
+ *        │
+ *        ├── @stackits/ui (this file)      business commands: dialogs, recents, menus, probes
+ *        │        │
+ *        │        └── invokeCommand()  ──┐
+ *        │                              │
+ *        └── @stackits/services/ipc ─────┤  substrate commands: ping, echo, getAppInfo, logError
+ *                 │                     │
+ *                 └── IpcTransport ─────┘
+ *                          │  bound once, below, to @tauri-apps/api's invoke
+ *                          ▼
+ *              Rust: ipc::commands  /  crate::commands
+ * ```
+ *
+ * The transport binding lives here rather than in `@stackits/services` because the services
+ * package has to stay runnable in plain Node (see `ipc/invoke.ts`); the shell is the one module
+ * that knows which runtime it is loaded into.
  */
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import { probeHost } from "@stackits/desktop";
-import { ERROR_CODES, type AppError } from "@stackits/shared-types";
+import {
+  getAppInfo as getAppInfoFromHost,
+  invokeCommand,
+  setIpcTransport,
+  toAppIpcError,
+} from "@stackits/services";
+import { type AppError, type AppInfo } from "@stackits/shared-types";
+
+/**
+ * Bind the real runtime to the transport layer (S0-2.2).
+ *
+ * The services package deliberately does not import `@tauri-apps/api` (see `ipc/invoke.ts`), so the
+ * shell performs the one binding at import time. `invoke` is left unadapted: its signature already
+ * matches `IpcTransport`.
+ */
+setIpcTransport((command, args) => invoke<unknown>(command, args));
 
 /** Result of the "open" command. Mirrors `commands::PickedFile`. */
 export interface PickedFile {
@@ -52,13 +91,15 @@ export interface RecentFile {
   readonly name: string;
 }
 
-/** Static host information. Mirrors `commands::AppInfo`. */
-export interface AppInfo {
-  /** Product name. */
-  readonly name: string;
-  /** Semver from the app crate's Cargo.toml. */
-  readonly version: string;
-}
+/**
+ * Static host information.
+ *
+ * Re-exported from the contract rather than declared again: `get_app_info` answers with the
+ * `stackits_contracts::AppInfo` struct, whose only truth is the zod schema in
+ * `@stackits/shared-types/src/contracts/ipc.ts` (rule 11). A local interface here would be a second
+ * declaration of the same wire shape — and the one that drifts first.
+ */
+export type { AppInfo } from "@stackits/shared-types";
 
 /** Menu action names, matching `events::MenuActionName` on the Rust side. */
 export type MenuActionName =
@@ -95,70 +136,70 @@ export function isDesktopHost(): boolean {
  * Tauri rejects with the serialised error value, so in practice this is always an object with a
  * `code`. The check exists because a transport failure (a command that does not exist, a webview
  * crash) rejects with a string instead, and pretending otherwise would hide that class of bug.
+ *
+ * Since S0-2.2 the normalisation itself lives in `@stackits/services` (`toAppIpcError`), which is
+ * where every command call now routes. This wrapper keeps the narrower `AppError` result the rest
+ * of the shell already consumes, so callers are not forced to know whether an error came from the
+ * transport layer or from the host.
  */
 export function toAppError(error: unknown): AppError {
-  if (typeof error === "object" && error !== null && "code" in error && "message" in error) {
-    const candidate = error as { code: unknown; message: unknown; detail?: unknown };
-    if (typeof candidate.code === "string" && typeof candidate.message === "string") {
-      return {
-        code: candidate.code,
-        message: candidate.message,
-        ...(candidate.detail === undefined ? {} : { detail: candidate.detail }),
-      };
-    }
-  }
+  const normalised = toAppIpcError(error);
   return {
-    code: ERROR_CODES.IPC_INVALID_ARG,
-    message: typeof error === "string" ? error : "The host returned an unrecognised error",
+    code: normalised.code,
+    message: normalised.message,
+    ...(normalised.detail === undefined ? {} : { detail: normalised.detail }),
   };
 }
 
 /** Open the native file dialog. Resolves `null` in a plain browser. */
 export async function pickOpenFile(): Promise<PickedFile | null> {
   if (!isDesktopHost()) return null;
-  return invoke<PickedFile>("pick_open_file");
+  return invokeCommand<PickedFile>("pick_open_file");
 }
 
 /** Open the native save dialog. Resolves `null` in a plain browser. */
 export async function pickSaveFile(suggestedName?: string): Promise<SaveTarget | null> {
   if (!isDesktopHost()) return null;
-  return invoke<SaveTarget>("pick_save_file", suggestedName === undefined ? {} : { suggestedName });
+  return invokeCommand<SaveTarget>(
+    "pick_save_file",
+    suggestedName === undefined ? {} : { suggestedName },
+  );
 }
 
 /** Read the recent-file list. Resolves `[]` in a plain browser. */
 export async function listRecentFiles(): Promise<RecentFile[]> {
   if (!isDesktopHost()) return [];
-  return invoke<RecentFile[]>("list_recent_files");
+  return invokeCommand<RecentFile[]>("list_recent_files");
 }
 
 /** Add a path to the recent list. Resolves `[]` in a plain browser. */
 export async function pushRecentFile(path: string): Promise<RecentFile[]> {
   if (!isDesktopHost()) return [];
-  return invoke<RecentFile[]>("push_recent_file", { path });
+  return invokeCommand<RecentFile[]>("push_recent_file", { path });
 }
 
 /** Drop entries whose files are gone. Resolves `[]` in a plain browser. */
 export async function pruneRecentFiles(): Promise<RecentFile[]> {
   if (!isDesktopHost()) return [];
-  return invoke<RecentFile[]>("prune_recent_files");
+  return invokeCommand<RecentFile[]>("prune_recent_files");
 }
 
 /** Empty the recent list. No-op in a plain browser. */
 export async function clearRecentFiles(): Promise<void> {
   if (!isDesktopHost()) return;
-  await invoke<null>("clear_recent_files");
+  await invokeCommand<null>("clear_recent_files");
 }
 
 /** Story-named open dialog. Resolves `null` in a plain browser or on cancel. */
 export async function openSvgDialog(): Promise<string | null> {
   if (!isDesktopHost()) return null;
-  return invoke<string | null>("open_svg_dialog");
+  return invokeCommand<string | null>("open_svg_dialog");
 }
 
 /** Story-named save dialog. Resolves `null` in a plain browser or on cancel. */
 export async function saveStackitsDialog(suggestedName?: string): Promise<string | null> {
   if (!isDesktopHost()) return null;
-  return invoke<string | null>("save_stackits_dialog", {
+  return invokeCommand<string | null>("save_stackits_dialog", {
     suggestedName: suggestedName ?? null,
   });
 }
@@ -166,19 +207,19 @@ export async function saveStackitsDialog(suggestedName?: string): Promise<string
 /** Read recent files in the story's `Vec<RecentFile>` shape. */
 export async function getRecentFiles(): Promise<RecentFile[]> {
   if (!isDesktopHost()) return [];
-  return invoke<RecentFile[]>("get_recent_files");
+  return invokeCommand<RecentFile[]>("get_recent_files");
 }
 
 /** Add a path to the recent list; rejects with a stable `AppError` on failure. */
 export async function addRecentFile(path: string): Promise<void> {
   if (!isDesktopHost()) return;
-  await invoke<null>("add_recent_file", { path });
+  await invokeCommand<null>("add_recent_file", { path });
 }
 
 /** Static host metadata for Help > About. */
 export async function getAppInfo(): Promise<AppInfo | null> {
   if (!isDesktopHost()) return null;
-  return invoke<AppInfo>("get_app_info");
+  return getAppInfoFromHost();
 }
 
 /**
@@ -207,11 +248,11 @@ export async function onMenuEvent(
  */
 export async function geomPing(): Promise<string | null> {
   if (!isDesktopHost()) return null;
-  return invoke<string>("geom_ping");
+  return invokeCommand<string>("geom_ping");
 }
 
 /** Call the `stackits-font` reachability probe (S0-1.4). Resolves `null` in a plain browser. */
 export async function fontPing(): Promise<string | null> {
   if (!isDesktopHost()) return null;
-  return invoke<string>("font_ping");
+  return invokeCommand<string>("font_ping");
 }

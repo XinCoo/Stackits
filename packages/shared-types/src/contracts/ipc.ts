@@ -28,6 +28,33 @@ export const AppErrorSchema = z
   })
   .strict();
 
+/**
+ * Static host metadata returned by `getAppInfo`. Mirrors `AppInfo` in `stackits-contracts`.
+ *
+ * Both fields are already `camelCase`-safe, but the schema is `.strict()` anyway: a Rust-side
+ * rename would otherwise be dropped silently by the deserialiser instead of failing (防错自检 A).
+ */
+export const AppInfoSchema = z
+  .object({
+    name: z.string().min(1),
+    version: z.string().min(1),
+  })
+  .strict();
+
+/** Argument of `echoEncoded`, mirroring `EchoArgs` in Rust. */
+export const EchoRequestSchema = z
+  .object({
+    payload: z.unknown(),
+  })
+  .strict();
+
+/** Result of `echo` and `echoEncoded`, mirroring `EchoResult` in Rust. */
+export const EchoResultSchema = z
+  .object({
+    payload: z.unknown(),
+  })
+  .strict();
+
 /** Envelope sent from TypeScript to Rust. */
 // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types -- inferred Zod generics cannot be spelled under exactOptionalPropertyTypes without reaching into zod internals
 export const IpcRequestSchema = <T extends z.ZodType>(payload: T) =>
@@ -50,6 +77,9 @@ export const IpcResponseSchema = <T extends z.ZodType>(data: T) =>
 export type Encoding = z.infer<typeof EncodingSchema>;
 export type TransferMode = z.infer<typeof TransferModeSchema>;
 export type AppError = z.infer<typeof AppErrorSchema>;
+export type AppInfo = z.infer<typeof AppInfoSchema>;
+export type EchoRequest = z.infer<typeof EchoRequestSchema>;
+export type EchoResult = z.infer<typeof EchoResultSchema>;
 
 export interface IpcRequest<T> {
   readonly encoding: Encoding;

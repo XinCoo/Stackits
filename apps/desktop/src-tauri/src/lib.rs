@@ -19,14 +19,20 @@
 pub mod commands;
 pub mod errors;
 pub mod events;
+// S0-2.2: the IPC substrate. `ipc` holds the transport (codec, transfer plan, envelope commands);
+// `logging` is the single owner of the log file both halves write to.
+pub mod ipc;
+pub mod logging;
 pub mod menu;
 pub mod paths;
 pub mod recent;
 pub mod state;
-
 use tauri::{AppHandle, Manager, WindowEvent};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags, WindowExt};
 
+use std::sync::Arc;
+
+use crate::logging::{LogState, SharedSink};
 use crate::menu::MenuAction;
 use crate::recent::RecentPersistence;
 use crate::state::AppState;
@@ -110,6 +116,37 @@ pub fn run() -> tauri::Result<()> {
             let state = load_recents(&handle);
             let recents = state.recents();
             app.manage(state);
+            // S0-2.2: open the log file before anything else can log. A failure here must not
+            // stop the launch - an offline-first editor has to open on a read-only disk - so the
+            // error goes to stderr and the app continues with no file sink at all.
+            let sink: Option<SharedSink> = match app.path().app_log_dir() {
+                Ok(dir) => match crate::logging::LogSink::open(&dir) {
+                    Ok(opened) => {
+                        let shared = Arc::new(opened);
+                        if let Err(error) = crate::logging::init_tracing(Arc::clone(&shared)) {
+                            eprintln!(
+                                "stackits: could not install the tracing subscriber: {error}"
+                            );
+                        }
+                        Some(shared)
+                    },
+                    Err(error) => {
+                        eprintln!(
+                            "stackits: could not open the log file in {}: {error}",
+                            dir.display()
+                        );
+                        None
+                    },
+                },
+                Err(error) => {
+                    eprintln!("stackits: could not resolve the app log directory: {error}");
+                    None
+                },
+            };
+            // Managed as `Option<SharedSink>` rather than as a bare sink so a launch whose log
+            // directory failed still starts; the logging command then reports the gap by code
+            // instead of panicking on missing state.
+            app.manage(LogState::new(sink));
 
             let built = menu::build_menu(&handle, &recents)?;
             menu::install(&handle, built)?;
@@ -152,6 +189,13 @@ pub fn run() -> tauri::Result<()> {
             // S0-1.4: reachability probes for the two new skeleton crates.
             commands::geom_ping,
             commands::font_ping,
+            // S0-2.2: the IPC substrate's own commands. They are what the frontend's transport talks
+            // to before any business command exists; `get_app_info` above is the substrate's fourth
+            // command and is re-exported by `ipc::commands` rather than registered twice.
+            ipc::commands::ping,
+            ipc::commands::echo,
+            ipc::commands::echo_encoded,
+            ipc::commands::log_error,
         ])
         .run(tauri::generate_context!())
 }

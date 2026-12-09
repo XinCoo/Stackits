@@ -10,14 +10,15 @@
 // `panic!` is the assertion mechanism here: a fixture that fails to deserialize makes the test
 // fail with the fixture name and the serde error, which is the report a developer needs.
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use serde_json::json;
 // S0-1.4: envelopes live in stackits-contracts, parse types in stackits-parser. This test is the
 // only place where a TypeScript-authored fixture is deserialized by Rust, so it must name both.
 use stackits_contracts::{
-    AppError, Encoding, FixturePayload, IpcRequest, IpcResponse, TransferMode,
+    AppError, AppInfo, EchoArgs, EchoResult, Encoding, FixturePayload, IpcRequest, IpcResponse,
+    TransferMode,
 };
 use stackits_parser::contracts::{
     Diagnostic, DiagnosticLevel, FlatAst, FlatNode, ParseOptions, ParseStats, SecurityReport,
@@ -158,4 +159,29 @@ fn ipc_envelopes_roundtrip() {
         },
         IpcResponse::Success(_) => panic!("ipc-response-error.json must use the failure branch"),
     }
+}
+
+#[test]
+fn ipc_substrate_roundtrip() {
+    // AC6 (S0-2.2): the four substrate shapes cross in both directions. `deny_unknown_fields` is
+    // what makes a camelCase drift fail here rather than silently deserialising to a default.
+    let info: AppInfo = deserialize("app-info");
+    assert_eq!(info.name, "Stackits");
+    assert_eq!(info.version, "0.1.0");
+
+    // 防错自检 C: `null` is a legitimate echo payload, not a missing one. Deserialising it as
+    // `Some(...)`-shaped data would lose the distinction, so assert the value literally.
+    let null_args: EchoArgs = deserialize("echo-args-null");
+    assert_eq!(null_args.payload, serde_json::Value::Null);
+
+    let null_result: EchoResult = deserialize("echo-result-null");
+    assert_eq!(null_result.payload, serde_json::Value::Null);
+
+    let nested: EchoArgs = deserialize("echo-args-nested");
+    assert_eq!(nested.payload["empty"], json!({}));
+    assert_eq!(nested.payload["list"], json!([1, 2, 3]));
+    assert_eq!(
+        nested.payload["deep"]["a"]["b"]["c"],
+        json!([null, true, "x"])
+    );
 }

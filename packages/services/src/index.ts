@@ -9,3 +9,7 @@
 export * from "./errors.js";
 export * from "./import-policy.js";
 export * from "./document-factory.js";
+// S0-2.2: the IPC transport (`ipc/invoke.ts`) and the four substrate commands (`ipc/client.ts`).
+// The transport is injected by the shell, so importing this package in plain Node never touches
+// `@tauri-apps/api` — the bottom of the stack has no runtime binding of its own.
+export * from "./ipc/index.js";

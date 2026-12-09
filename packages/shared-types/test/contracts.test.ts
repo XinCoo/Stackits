@@ -26,7 +26,10 @@ import { z } from "zod";
 
 import {
   AppErrorSchema,
+  AppInfoSchema,
   DiagnosticSchema,
+  EchoRequestSchema,
+  EchoResultSchema,
   FlatAstSchema,
   FlatNodeSchema,
   IpcRequestSchema,
@@ -61,6 +64,10 @@ const FIXTURE_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "ipc-request": IpcRequestSchema(fixturePayloadSchema),
   "ipc-response-ok": IpcResponseSchema(fixturePayloadSchema),
   "ipc-response-error": IpcResponseSchema(fixturePayloadSchema),
+  "app-info": AppInfoSchema,
+  "echo-args-null": EchoRequestSchema,
+  "echo-args-nested": EchoRequestSchema,
+  "echo-result-null": EchoResultSchema,
 };
 
 /**
@@ -163,6 +170,16 @@ const TS_SAMPLES: Readonly<Record<string, unknown>> = {
     ok: false,
     error: { code: "PARSE_INVALID_XML", message: "unclosed tag", detail: { line: 3 } },
   },
+  // 防错自检 A: both keys are camelCase-safe today, but the sample is what makes a future
+  // `app_name` rename fail on the Rust side instead of silently emptying Help > About.
+  "app-info": { name: "Stackits", version: "0.1.0" },
+  // 防错自检 C: `null` is a legitimate payload; an empty object and a deep nesting exercise the
+  // other two boundaries the echo command has to survive unchanged.
+  "echo-args-null": { payload: null },
+  "echo-args-nested": {
+    payload: { empty: {}, list: [1, 2, 3], deep: { a: { b: { c: [null, true, "x"] } } } },
+  },
+  "echo-result-null": { payload: null },
 };
 
 /** Load a committed fixture as already-parsed JSON. */

@@ -146,6 +146,84 @@ body {
   color: var(--muted);
 }
 
+/*
+ * IPC debug panel (S0-2.2).
+ *
+ * It sits below the shell body and above the status line *because* it is a diagnostic strip, not a
+ * pane: it must not take height from the canvas, and it must stay visible while the user opens files.
+ * A fixed position would cover the status line it reports into, so it is a normal flex child with a
+ * capped height and its own scroll.
+ */
+.debug {
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  padding: 8px 12px;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.debug__bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.debug__title {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  margin: 0 6px 0 0;
+}
+
+.debug__bar button {
+  font: inherit;
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 3px 9px;
+  cursor: pointer;
+}
+
+.debug__bar button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.debug__bar button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.debug__line {
+  margin: 8px 0 0;
+}
+
+.debug__message {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+
+.debug__value {
+  margin: 6px 0 0;
+  padding: 8px;
+  max-height: 20vh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+  font-family: ui-monospace, "Cascadia Mono", monospace;
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.debug__result--error .debug__line strong,
+.debug__result--error code {
+  color: #b3261e;
+}
+
 .shell__status--error {
   color: #b3261e;
 }
@@ -161,6 +239,15 @@ body {
   }
 
   .shell__status--error {
+    color: #ff8a80;
+  }
+
+  .debug__value {
+    background: #10161c;
+  }
+
+  .debug__result--error .debug__line strong,
+  .debug__result--error code {
     color: #ff8a80;
   }
 }

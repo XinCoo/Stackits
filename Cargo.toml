@@ -73,6 +73,12 @@ allsorts = { version = "0.17.0", default-features = false, features = ["flate2_r
 # architecture rule 10 (no paid production dependency) still holds.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# S0-2.2: `tracing` is the structured event API the Rust half of the log file is written through.
+# MIT (rule 10). Only the facade is needed: `logging.rs` implements `tracing::Subscriber` directly,
+# so `tracing-subscriber` and `tracing-appender` are deliberately *not* dependencies - see that
+# module's docs for why.
+# `tracing` facade, MIT. 0.1 is the whole publishing line, so a caret range cannot cross a break.
+tracing = "0.1"
 # --- S0-2.1: the Tauri host -------------------------------------------------------------------
 # Pinned to 2.11.x, not the 2.13.x that `"2"` would resolve to today. tauri 2.12+ raises its MSRV
 # to 1.92, and this workspace pins 1.87.0 in `rust-toolchain.toml`. The whole point of a pinned

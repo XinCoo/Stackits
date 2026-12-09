@@ -314,16 +314,9 @@ pub fn get_app_info() -> AppInfo {
         version: env!("CARGO_PKG_VERSION").to_string(),
     }
 }
-
-/// Information shown in Help > About.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct AppInfo {
-    /// Product name.
-    pub name: String,
-    /// Semver from the app crate's `Cargo.toml`.
-    pub version: String,
-}
+/// Re-exported from the contract crate: it crosses the IPC boundary, so `stackits-contracts` is
+/// its declaring home (architecture rule 11), exactly as for `AppError`.
+pub use stackits_contracts::AppInfo;
 
 /// Report the shapes the frontend may rely on, so a contract drift is visible without reading code.
 ///

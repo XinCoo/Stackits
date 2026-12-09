@@ -125,6 +125,40 @@ pub struct FixturePayload {
     pub value: u64,
 }
 
+/// Static host metadata. Mirror of `AppInfoSchema` (S0-2.2).
+///
+/// It lives in the contract crate rather than in the desktop shell because it crosses the IPC
+/// boundary: the frontend's `getAppInfo()` types its result with the TypeScript mirror, and two
+/// independent declarations of `{ name, version }` is exactly the second truth rule 11 forbids.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppInfo {
+    /// Product name.
+    pub name: String,
+    /// Semver from the app crate's `Cargo.toml`.
+    pub version: String,
+}
+
+/// Argument of `echo_encoded`. Mirror of `EchoRequestSchema`.
+///
+/// A named payload field rather than a bare `IpcRequest<Value>` because Tauri maps *command
+/// arguments*, not envelopes: the frontend sends `{ encoding, transferMode, payload }` as three
+/// separate arguments, so the codec needs a struct to round-trip through bytes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EchoArgs {
+    /// Opaque payload, echoed unchanged.
+    pub payload: serde_json::Value,
+}
+
+/// Result of `echo` and `echo_encoded`. Mirror of `EchoResultSchema`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EchoResult {
+    /// The payload that was sent, unmodified.
+    pub payload: serde_json::Value,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -42,6 +42,7 @@ import {
   type RecentFile,
 } from "@stackits/ui";
 
+import { DebugPanel } from "./DebugPanel.js";
 /** Host element the renderer mounts into. */
 const CANVAS_HOST_ID = "stackits-canvas";
 
@@ -236,6 +237,8 @@ export function App(): ReactElement {
           )}
         </aside>
       </section>
+
+      <DebugPanel />
 
       <footer className={`shell__status shell__status--${status.tone}`}>{status.text}</footer>
     </main>
