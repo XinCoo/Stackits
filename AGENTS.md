@@ -84,7 +84,7 @@ E. CLI参数解析：--key=value 与 --key value 都支持；未知参数、缺�
 | S0-1.4-A    | 契约上提：新建 `stackits-contracts`，parser 保留 `pub use` 转发           | `6c4b010` |
 | S0-1.4-B    | geom(kurbo)/font(allsorts) 骨架 + `geom_ping`/`font_ping` 宿主可达性探针   | `07cf14c` |
 | S0-2.2      | 统一 IPC 基座：Rust `ipc/*`、TS `invoke`/`client`、DebugPanel、`tracing` 共享日志、双向 fixtures | `824fa79` |
-| S0-3.1      | 应用外壳：三栏可拖拽布局、深浅主题、快捷键注册表、三 store（app/doc/history）、DebugPanel 挂载 | 本次提交 |
+| S0-3.1      | 应用外壳：三栏可拖拽布局、深浅主题、快捷键注册表、三 store（app/doc/history）、DebugPanel 挂载 | `473d944` |
 ### 3.2 规则落点（改代码前先看这里）
 
 | 硬规则             | 落点                                                                                                                                                                                   | 门禁                                                                  |
