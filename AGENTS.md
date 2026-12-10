@@ -76,6 +76,7 @@ H. AppError vs Diagnostic：函数失败用Result<T, AppError>；文档内容问
 3. **收尾时**：自检表必须两段齐全（AC + 防错自检 A–H），并跑完第三节的"门禁"清单。
 4. 提示词模板（P1 架构约束 / P2 Epic / P3 Story / P4 审查 / P5 测试门禁 / P6 调试 / P7 交接）见 `docs/p0-prompt-system.md`；其中 P0 段落是 **V2 历史文本，已被本文第一节取代**。
 5. 开发环境、网络代理策略、门禁含义见 `docs/dev-setup.md`。
+6. **决策索引**见 `docs/design/stackits-development-doc.md`（V0.3）：只记录“决策是什么、为什么、在哪”，不重复细节；新增决策追加变更日志一行，不重写正文。
 
 ---
 
@@ -172,6 +173,8 @@ cargo test --workspace
 
 3. xlink:href 与 href 归一化（ADR 0003）：M0有意取舍。M1触发条件：需要精确往返原始SVG属性前缀时，在FlatNode增加`qualifiedName?: string`。
 
+4. stackits-parser 的 `stream.rs`（S0-6.1 遗留）含 clippy `expect_used` 警告（`stream.rs:58`、`157`、`189`、`383`、`418`，另有 `benches/parse-svg-bench.rs:138`），退出码 0 但有警告。建议在 S0-6.2 安全过滤动 `stream.rs` 时一并清理；清理前不得以「clippy 退出码 0」作为无警告的证明。
+
 ## 分层规则
 
 ### apps/ui 双层结构（S0-3.1起）
@@ -185,6 +188,12 @@ cargo test --workspace
 - 函数失败：`Result<T, AppError>`，code 为稳定错误码。
 - 文档内容问题：`Diagnostic` 收集在 `FlatAst.diagnostics`，不中断解析。
 - 前端只按 code 分支，不解析 message。
+
+### shared-types 边界（S0-3.2 偏离后明确，细节待 S0-3.2b 调研裁定）
+
+- 允许：类型定义、泛型工具（`History<TDocument>`、`Matrix` 纯函数）、zod schema。
+- 命令工厂：现有 `create*Command` 的合法性待 S0-3.2b 调研后裁定（泛型工具允许，业务工厂迁 `core`）。
+- 检测：`depcheck:arch` 看不到导出符号；若需检测，用 ts-morph 扫描 `index.ts` 导出，加入 `pnpm verify`。
 
 ## M0 出口实测清单（Windows 人工，截图/录屏留证）
 
