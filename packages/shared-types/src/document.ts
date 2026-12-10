@@ -12,6 +12,30 @@
  * compiling without a second definition appearing anywhere.
  *
  * `node.ts` and `mat2d.ts` are compatibility shims that re-export from here and from `matrix.ts`.
+ *
+ * ## Flat storage (schemaVersion 2, ADR 0008)
+ *
+ * Nodes form ONE table keyed by id (`DocumentModel.nodes`), and every parent stores child ids in
+ * paint order (`Layer.childIds`, `GroupNode.childIds`). The model never nests node objects.
+ *
+ * Why: a 200k-node document is the design target. A nested tree makes "find one node" a full walk
+ * and makes an edit copy every ancestor; a flat table makes lookup O(1) and an edit touch one entry.
+ * Measured during the S0-4.1a investigation: naive spread-table `add` at 200k nodes was 158 ms (31x
+ * the 5 ms gate) while a 512-bucket table was 0.11 ms — so the flat table is only viable bucketed
+ * (ADR 0008).
+ *
+ * The table layout is a *type-level* contract only. `@stackits/core` backs it with a 512-bucket hash
+ * table at runtime (S0-4.1b); buckets are an implementation detail and never reach a file. On disk
+ * (`.stackits` -> `document.json`) `nodes` is written as a flat ARRAY of nodes -- not an object and
+ * not buckets -- so a document's byte layout does not depend on our in-memory hashing. The reader
+ * and writer for that format belong to S0-4.2; this file only fixes the shape.
+ *
+ * `zIndex` is not a field: a node's paint order is its index inside its parent's `childIds`, which
+ * makes "reorder" one array move instead of a renumbering pass over every sibling.
+ *
+ * Schema v1 (nested `children`) is REJECTED rather than migrated: v1 was never released, so a
+ * migrator would be dead code with a permanent compatibility surface. A reader must surface
+ * `PROJECT_VERSION_UNSUPPORTED` instead.
  */
 
 import type { Matrix } from "./matrix.js";
@@ -25,8 +49,12 @@ import type { Matrix } from "./matrix.js";
  */
 export type NodeId = string & { readonly __brand: "StackitsNodeId" };
 
-/** Bumped on every incompatible change to the persisted shape. */
-export const DOCUMENT_SCHEMA_VERSION = 1;
+/**
+ * Bumped on every incompatible change to the persisted shape.
+ *
+ * v2 (S0-4.1a, ADR 0008): nodes are a flat id-keyed table and parents hold `childIds`.
+ */
+export const DOCUMENT_SCHEMA_VERSION = 2;
 
 /**
  * Length unit used by a canvas.
@@ -112,6 +140,15 @@ export interface NodeStyle {
 export interface NodeBase {
   readonly id: NodeId;
   readonly kind: NodeKind;
+  /**
+   * Id of the parent group, or `null` when the node is a direct child of a layer.
+   *
+   * Stored rather than derived so that "where does this node live" is O(1) instead of a search
+   * through every `childIds` list on every hit test. `parentId` and the parent's `childIds` must
+   * agree; `validateDocument` (S0-4.1) reports a disagreement as its own validation issue rather
+   * than assuming they match.
+   */
+  readonly parentId: NodeId | null;
   /** Author-visible name; falls back to `kind + short id` in the UI when absent. */
   name?: string;
   visible: boolean;
@@ -222,7 +259,13 @@ export interface ComponentNode extends NodeBase {
 
 export interface GroupNode extends NodeBase {
   readonly kind: "group";
-  children: readonly SceneNode[];
+  /**
+   * Child node ids in paint order: index 0 is painted first, so it is at the bottom.
+   *
+   * The children themselves live in the document's node table, not here (file header). An empty
+   * `childIds` is legal and keeps its position in its own parent's order.
+   */
+  childIds: readonly NodeId[];
 }
 
 /** Node kinds that can be nested inside a group or a layer. */
@@ -244,8 +287,14 @@ export type Node = SceneNode;
 export interface ComponentDefinition {
   readonly id: string;
   name: string;
-  /** Geometry, in definition-local coordinates. */
-  readonly children: readonly SceneNode[];
+  /**
+   * Ids of the definition's top-level nodes, in paint order.
+   *
+   * Definition bodies live in the document's node table like every other node, so a shared symbol
+   * and a placed instance share one editing model. A definition root has `parentId === null`, and
+   * the reachability walk starts from both `Layer.childIds` and these roots.
+   */
+  readonly rootIds: readonly NodeId[];
   /** Names a caller may override per instance. */
   readonly slots?: readonly string[];
 }
@@ -276,7 +325,13 @@ export interface Layer {
   locked: boolean;
   /** Offset applied to every node in the layer, already flattened (rule 3). */
   transform: Matrix;
-  children: readonly SceneNode[];
+  /**
+   * Node ids directly in this layer, in paint order (index 0 is painted first).
+   *
+   * Layer membership is expressed here and nowhere else: a layer-owned node has
+   * `parentId === null`, because a layer is a container, not a node.
+   */
+  childIds: readonly NodeId[];
 }
 
 /**
@@ -335,6 +390,13 @@ export interface DocumentModel {
   name: string;
   canvas: CanvasInfo;
   layers: readonly Layer[];
+  /**
+   * Every node in the document, keyed by id (file header, ADR 0008).
+   *
+   * The `Record` is the *contract*: lookups by id, no ordering guarantee. A reader must not assume
+   * insertion order matches paint order -- `childIds` is the only ordering truth.
+   */
+  readonly nodes: Readonly<Record<NodeId, SceneNode>>;
   /** Reusable definitions referenced by {@link ComponentNode} instances, keyed by definition id. */
   components: Readonly<Record<string, ComponentDefinition>>;
   /** Imported assets, keyed by content hash (`assetId` on {@link ImageNode}). */

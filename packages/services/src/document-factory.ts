@@ -1,13 +1,17 @@
 /**
- * Document construction — the only place a `Document` is created from scratch.
+ * Document construction — the service layer's *policy* around a new document.
  *
- * Keeping construction in one function means the schema version, default layer, and coordinate
- * conventions cannot drift between "new document", "import", and "duplicate".
+ * The skeleton itself is not built here any more (S0-4.1a): `@stackits/core` owns
+ * `createEmptyDocument`, because the shape of an empty document is a schema fact and this module had
+ * drifted into a second copy of it. What stays here is policy the model must not know about: page
+ * presets sized for specific journals, and the "custom preset needs an explicit canvas" rule.
+ *
+ * The delegation is deliberate and grep-able: this function must not construct `layers`, `nodes` or
+ * `schemaVersion` itself, so a future schema change cannot leave a second skeleton behind.
  */
 
-import type { Canvas, Document, Layer } from "@stackits/shared-types";
-import { DOCUMENT_SCHEMA_VERSION, IDENTITY } from "@stackits/shared-types";
-import { mintId } from "@stackits/core";
+import type { Canvas, Document } from "@stackits/shared-types";
+import { createEmptyDocument } from "@stackits/core";
 
 /** Page presets sized for the journals the product targets (single column / 1.5 / double). */
 export type PagePreset = "single-column" | "1.5-column" | "double-column" | "custom";
@@ -26,9 +30,11 @@ export interface CreateDocumentInput {
 }
 
 /**
- * Create an empty document with one layer.
+ * Create an empty document with one layer, applying the page-preset policy.
  *
- * @throws RangeError when a custom canvas is non-positive or not finite.
+ * @throws RangeError when the preset is `custom` without an explicit canvas, or when a dimension is
+ * not a positive finite number. Both checks fire before the skeleton is built, so a rejected call
+ * cannot leave a half-constructed document behind.
  */
 export function createDocument(input: CreateDocumentInput): Document {
   const preset = input.preset ?? "single-column";
@@ -40,26 +46,9 @@ export function createDocument(input: CreateDocumentInput): Document {
   assertPositive(canvas.width, "canvas.width");
   assertPositive(canvas.height, "canvas.height");
 
-  const layer: Layer = {
-    id: mintId("layer"),
-    name: "Layer 1",
-    visible: true,
-    locked: false,
-    transform: IDENTITY,
-    children: [],
-  };
-
-  return {
-    schemaVersion: DOCUMENT_SCHEMA_VERSION,
-    id: mintId("doc"),
-    name: input.name,
-    canvas,
-    layers: [layer],
-    // No reusable definitions or assets yet; both are required so every document states them
-    // explicitly rather than relying on a reader's default.
-    components: {},
-    assets: {},
-  };
+  // `createEmptyDocument` re-validates the canvas. That duplication is kept on purpose: this layer's
+  // message names the *preset* problem first, and the core check is what protects every other caller.
+  return createEmptyDocument(canvas, { name: input.name });
 }
 
 function assertPositive(value: number, field: string): void {

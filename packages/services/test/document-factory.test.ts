@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { PAGE_PRESETS, createDocument } from "@stackits/services";
+import { createEmptyDocument } from "@stackits/core";
 import type { Canvas } from "@stackits/shared-types";
 import { DOCUMENT_SCHEMA_VERSION, IDENTITY } from "@stackits/shared-types";
 
@@ -29,8 +30,38 @@ describe("createDocument", () => {
     expect(layer?.visible).toBe(true);
     expect(layer?.locked).toBe(false);
     expect(layer?.transform).toEqual(IDENTITY);
-    expect(layer?.children).toEqual([]);
+    expect(layer?.childIds).toEqual([]);
     expect(layer?.id.startsWith("layer_")).toBe(true);
+  });
+
+  it("starts with an empty node table", () => {
+    const doc = createDocument({ name: "Figure 4" });
+    expect(doc.nodes).toEqual({});
+  });
+
+  it("delegates the skeleton to core.createEmptyDocument", () => {
+    // AC4: this service must not build `layers` / `nodes` / `schemaVersion` itself, or a schema
+    // change leaves a second skeleton behind. Asserting the *shape* is all a black-box test can do,
+    // so the proof is behavioural: the two entry points must agree on every structural field while
+    // differing only in what the service layer owns (name and page geometry).
+    const canvas: Canvas = { width: 300, height: 200, background: "#ffffff" };
+    const fromService = createDocument({ name: "Same", canvas });
+    const fromCore = createEmptyDocument(canvas, { name: "Same" });
+
+    expect(fromService.schemaVersion).toBe(fromCore.schemaVersion);
+    expect(Object.keys(fromService)).toEqual(Object.keys(fromCore));
+    expect(fromService.layers[0]?.name).toBe(fromCore.layers[0]?.name);
+    expect(fromService.layers[0]?.childIds).toEqual(fromCore.layers[0]?.childIds);
+    expect(fromService.nodes).toEqual(fromCore.nodes);
+    expect(fromService.components).toEqual(fromCore.components);
+    expect(fromService.assets).toEqual(fromCore.assets);
+  });
+
+  it("returns the supplied canvas unchanged, optional unit included", () => {
+    // Callers compare the canvas they passed in; re-stamping `unit` here would break that silently.
+    const doc = createDocument({ name: "Units" });
+    expect(doc.canvas).toEqual(PAGE_PRESETS["single-column"]);
+    expect(doc.canvas.unit).toBeUndefined();
   });
 
   it("applies every built-in page preset", () => {

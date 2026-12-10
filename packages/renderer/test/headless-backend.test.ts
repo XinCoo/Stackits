@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import { HeadlessBackend } from "@stackits/renderer";
-import type { Document, GroupNode, Layer, Node, NodeId, RectNode } from "@stackits/shared-types";
+import type {
+  Document,
+  GroupNode,
+  Layer,
+  Node,
+  NodeId,
+  RectNode,
+  SceneNode,
+} from "@stackits/shared-types";
 import { DOCUMENT_SCHEMA_VERSION, IDENTITY, fromTranslation } from "@stackits/shared-types";
 
 let sequence = 0;
@@ -10,10 +18,20 @@ function nodeId(): NodeId {
   return `node_render_${String(sequence)}` as NodeId;
 }
 
+/**
+ * Nodes created by the helpers below, so `document()` can put them in the table.
+ *
+ * Schema v2 splits a node's existence (`DocumentModel.nodes`) from its position (the parent's
+ * `childIds`), so a fixture builder has to write both. Collecting them here keeps each test's body
+ * unchanged: it still just says "a layer with these two rects".
+ */
+const created = new Map<string, SceneNode>();
+
 function rect(overrides: Partial<RectNode> = {}): RectNode {
-  return {
+  const node: RectNode = {
     id: nodeId(),
     kind: "rect",
+    parentId: null,
     visible: true,
     locked: false,
     transform: IDENTITY,
@@ -25,30 +43,50 @@ function rect(overrides: Partial<RectNode> = {}): RectNode {
     stroke: null,
     ...overrides,
   };
+  created.set(node.id, node);
+  return node;
 }
 
-function group(children: readonly Node[], overrides: Partial<GroupNode> = {}): GroupNode {
-  return {
+function group(children: readonly SceneNode[], overrides: Partial<GroupNode> = {}): GroupNode {
+  const node: GroupNode = {
     id: nodeId(),
     kind: "group",
+    parentId: null,
     visible: true,
     locked: false,
     transform: IDENTITY,
     opacity: 1,
-    children,
+    childIds: adopt(nodeId(), children),
     ...overrides,
   };
+  created.set(node.id, node);
+  return node;
 }
 
-function layer(children: readonly Node[], overrides: Partial<Layer> = {}): Layer {
+/**
+ * Record `children` as belonging to `parentId` and hand back their ids.
+ *
+ * Schema v2 states a node's parent twice — `parentId` on the node, membership in the parent's
+ * `childIds` — and a fixture that sets only one of them describes a document that cannot exist.
+ * Doing both here means every test body just names its children.
+ */
+function adopt(parentId: NodeId, children: readonly SceneNode[]): NodeId[] {
+  return children.map((child) => {
+    created.set(child.id, { ...child, parentId });
+    return child.id;
+  });
+}
+
+function layer(children: readonly SceneNode[], overrides: Partial<Layer> = {}): Layer {
   sequence += 1;
+  const id = `layer_render_${String(sequence)}` as NodeId;
   return {
-    id: `layer_render_${String(sequence)}`,
+    id,
     name: `Layer ${String(sequence)}`,
     visible: true,
     locked: false,
     transform: IDENTITY,
-    children,
+    childIds: adopt(id, children),
     ...overrides,
   };
 }
@@ -60,11 +98,11 @@ function document(layers: readonly Layer[]): Document {
     name: "Render fixture",
     canvas: { width: 100, height: 100, background: null },
     layers,
+    nodes: Object.fromEntries(created) as Document["nodes"],
     components: {},
     assets: {},
   };
 }
-
 const viewport = { width: 800, height: 600, zoom: 1, origin: { x: 0, y: 0 }, devicePixelRatio: 1 };
 
 describe("HeadlessBackend", () => {

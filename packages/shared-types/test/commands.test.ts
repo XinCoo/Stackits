@@ -10,10 +10,11 @@ import {
   isMoveNodeCommand,
 } from "@stackits/shared-types";
 
-function rect(id: string, transform = IDENTITY): RectNode {
+function rect(id: string, transform = IDENTITY, parentId: string | null = null): RectNode {
   return {
     id: id as RectNode["id"],
     kind: "rect",
+    parentId: parentId as RectNode["id"] | null,
     visible: true,
     locked: false,
     transform,
@@ -26,14 +27,24 @@ function rect(id: string, transform = IDENTITY): RectNode {
   };
 }
 
-function document(children: readonly SceneNode[]): DocumentModel {
+/**
+ * Build a schema-v2 document from nodes in paint order.
+ *
+ * The table and the layer's `childIds` are derived from the same array, so a test can never
+ * accidentally describe a node that exists but is unreachable, or a reference to a node that does
+ * not exist (that shape is covered by `validateDocument`'s own tests, not here).
+ */
+function document(nodes: readonly SceneNode[]): DocumentModel {
+  const table: Record<string, SceneNode> = {};
+  for (const node of nodes) table[node.id] = node;
+
   const layer: Layer = {
     id: "layer-1",
     name: "Layer 1",
     visible: true,
     locked: false,
     transform: IDENTITY,
-    children,
+    childIds: nodes.filter((node) => node.parentId === null).map((node) => node.id),
   };
   return {
     schemaVersion: DOCUMENT_SCHEMA_VERSION,
@@ -41,15 +52,26 @@ function document(children: readonly SceneNode[]): DocumentModel {
     name: "Test",
     canvas: { width: 800, height: 600, background: null },
     layers: [layer],
+    nodes: table as DocumentModel["nodes"],
     components: {},
     assets: {},
   };
 }
 
-function firstNode(doc: DocumentModel): SceneNode {
-  const node = doc.layers[0]?.children[0];
-  if (node === undefined) throw new Error("test document has no first node");
+/** Resolve a node by id, failing loudly: a silently missing node would make a test vacuously pass. */
+function nodeById(doc: DocumentModel, id: string): SceneNode {
+  const node = doc.nodes[id as SceneNode["id"]];
+  if (node === undefined) throw new Error(`test document has no node ${id}`);
   return node;
+}
+
+/** The first node a renderer would paint in layer 0. */
+function firstNode(doc: DocumentModel): SceneNode {
+  const layer = doc.layers[0];
+  if (layer === undefined) throw new Error("test document has no layer");
+  const firstId = layer.childIds[0];
+  if (firstId === undefined) throw new Error("test layer is empty");
+  return nodeById(doc, firstId);
 }
 
 const MOVED = fromTranslation(25, -10);
@@ -77,25 +99,27 @@ describe("commands/createMoveNodeCommand", () => {
   it("leaves other nodes untouched", () => {
     const command = createMoveNodeCommand({ nodeId: "n1", from: IDENTITY, to: MOVED });
     const after = command.apply(document([rect("n1"), rect("n2")]));
-    expect(after.layers[0]?.children[1]?.transform).toEqual(IDENTITY);
+    expect(nodeById(after, "n2").transform).toEqual(IDENTITY);
   });
 
   it("finds a node nested inside a group", () => {
     const group: SceneNode = {
       id: "g1" as SceneNode["id"],
       kind: "group",
+      parentId: null,
       visible: true,
       locked: false,
       transform: IDENTITY,
       opacity: 1,
-      children: [rect("deep")],
+      childIds: ["deep" as SceneNode["id"]],
     };
     const command = createMoveNodeCommand({ nodeId: "deep", from: IDENTITY, to: MOVED });
-    const after = command.apply(document([group]));
-    const moved = after.layers[0]?.children[0];
-    expect(moved?.kind).toBe("group");
-    if (moved?.kind !== "group") return;
-    expect(moved.children[0]?.transform).toEqual(MOVED);
+    const after = command.apply(document([group, rect("deep", IDENTITY, "g1")]));
+    const container = firstNode(after);
+    expect(container.kind).toBe("group");
+    // A group's children are reached through the table, exactly as a renderer reaches them: this is
+    // the regression guard for "the table has the node but the lookup still goes through a tree".
+    expect(nodeById(after, "deep").transform).toEqual(MOVED);
   });
 
   it("relabels when a label is supplied", () => {

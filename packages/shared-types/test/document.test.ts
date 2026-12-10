@@ -42,6 +42,7 @@ const RUBRIC: PathNode = {
   ...BASE,
   id: id("node-path"),
   kind: "path",
+  parentId: id("node-group"),
   name: "Axis line",
   d: "M0 0L10 10",
   originalD: "M0 0 L 10 10",
@@ -66,6 +67,7 @@ const BAR: RectNode = {
   ...BASE,
   id: id("node-rect"),
   kind: "rect",
+  parentId: id("node-group"),
   width: 40,
   height: 12,
   cornerRadius: 2,
@@ -77,6 +79,7 @@ const POINT_MARKER: EllipseNode = {
   ...BASE,
   id: id("node-ellipse"),
   kind: "ellipse",
+  parentId: id("node-group-inner"),
   radiusX: 3,
   radiusY: 3,
   fill: "#cc3366",
@@ -87,6 +90,7 @@ const ERROR_BAR: LineNode = {
   ...BASE,
   id: id("node-line"),
   kind: "line",
+  parentId: id("node-group-inner"),
   x: 0,
   y: 4,
   x2: 40,
@@ -98,6 +102,7 @@ const LABEL: TextNode = {
   ...BASE,
   id: id("node-text"),
   kind: "text",
+  parentId: id("node-group"),
   text: "Expression (a.u.)",
   fontFamily: "Inter",
   fontSize: 8,
@@ -112,6 +117,7 @@ const FORMULA: TextNode = {
   ...BASE,
   id: id("node-formula"),
   kind: "text",
+  parentId: id("node-group"),
   text: "c = a / b",
   fontFamily: "KaTeX_Main",
   fontSize: 9,
@@ -126,6 +132,7 @@ const PANEL: ImageNode = {
   ...BASE,
   id: id("node-image"),
   kind: "image",
+  parentId: id("node-group"),
   assetId: "sha256-abc",
   width: 120,
   height: 80,
@@ -135,6 +142,7 @@ const LEGEND: ComponentNode = {
   ...BASE,
   id: id("node-component"),
   kind: "component",
+  parentId: id("node-group"),
   componentId: "legend-def",
   width: 60,
   height: 24,
@@ -145,7 +153,8 @@ const INNER: GroupNode = {
   ...BASE,
   id: id("node-group-inner"),
   kind: "group",
-  children: [POINT_MARKER, ERROR_BAR],
+  parentId: id("node-group"),
+  childIds: [id("node-ellipse"), id("node-line")],
 };
 
 const PANEL_GROUP: GroupNode = {
@@ -153,7 +162,16 @@ const PANEL_GROUP: GroupNode = {
   id: id("node-group"),
   kind: "group",
   name: "Panel A",
-  children: [RUBRIC, BAR, INNER, LABEL, FORMULA, PANEL, LEGEND],
+  parentId: null,
+  childIds: [
+    id("node-path"),
+    id("node-rect"),
+    id("node-group-inner"),
+    id("node-text"),
+    id("node-formula"),
+    id("node-image"),
+    id("node-component"),
+  ],
 };
 
 /** Every SceneNode subtype the document model can currently hold, in one tree. */
@@ -173,7 +191,7 @@ const ALL_NODES: readonly SceneNode[] = [
 const LEGEND_DEFINITION: ComponentDefinition = {
   id: "legend-def",
   name: "Legend",
-  children: [BAR, LABEL],
+  rootIds: [id("node-rect"), id("node-text")],
   slots: ["title"],
 };
 
@@ -183,7 +201,7 @@ const FIGURE_LAYER: Layer = {
   visible: true,
   locked: false,
   transform: IDENTITY,
-  children: [PANEL_GROUP],
+  childIds: [id("node-group")],
 };
 
 const GUIDE_LAYER: Layer = {
@@ -192,7 +210,7 @@ const GUIDE_LAYER: Layer = {
   visible: false,
   locked: true,
   transform: IDENTITY,
-  children: [],
+  childIds: [],
 };
 
 /**
@@ -208,6 +226,21 @@ const SAMPLE_DOCUMENT: DocumentModel = {
   name: "All node kinds",
   canvas: { width: 180, height: 120, background: "#ffffff", unit: "mm" },
   layers: [FIGURE_LAYER, GUIDE_LAYER],
+  // The tree is expressed twice on purpose: the table holds every node once, and each parent's
+  // `childIds` carries the paint order. A test that only walked `childIds` would pass while the
+  // table held nothing, so both halves are asserted below.
+  nodes: {
+    [id("node-path")]: RUBRIC,
+    [id("node-rect")]: BAR,
+    [id("node-ellipse")]: POINT_MARKER,
+    [id("node-line")]: ERROR_BAR,
+    [id("node-text")]: LABEL,
+    [id("node-formula")]: FORMULA,
+    [id("node-image")]: PANEL,
+    [id("node-component")]: LEGEND,
+    [id("node-group-inner")]: INNER,
+    [id("node-group")]: PANEL_GROUP,
+  },
   components: { "legend-def": LEGEND_DEFINITION },
   assets: {
     "sha256-abc": {
@@ -232,35 +265,58 @@ const SAMPLE_DOCUMENT: DocumentModel = {
   },
 };
 
+/**
+ * Walk the flat document: ids come from `childIds`, the nodes themselves from the table.
+ *
+ * Deliberately local to this test rather than imported from `@stackits/core`: this package must not
+ * depend on core (dependency rule), and the point of the sample is to prove the *contract* works on
+ * its own, not to re-test the module under test.
+ */
+function walkFlat(doc: DocumentModel, layerIndex: number): SceneNode[] {
+  const layer = doc.layers[layerIndex];
+  if (layer === undefined) return [];
+  const out: SceneNode[] = [];
+  const visit = (ids: readonly NodeId[]): void => {
+    for (const childId of ids) {
+      const node = doc.nodes[childId];
+      if (node === undefined) continue;
+      out.push(node);
+      if (node.kind === "group") visit(node.childIds);
+    }
+  };
+  visit(layer.childIds);
+  return out;
+}
+
 describe("document/model sample", () => {
   it("carries the schema version constant", () => {
     expect(SAMPLE_DOCUMENT.schemaVersion).toBe(DOCUMENT_SCHEMA_VERSION);
+    expect(DOCUMENT_SCHEMA_VERSION).toBe(2);
   });
 
-  it("covers every SceneNode kind in one tree", () => {
-    const walk = (nodes: readonly SceneNode[]): NodeId[] =>
-      nodes.flatMap((node) =>
-        node.kind === "group" ? [node.id, ...walk(node.children)] : [node.id],
-      );
-    const ids = new Set(walk(SAMPLE_DOCUMENT.layers[0]?.children ?? []));
+  it("stores every node in the table, keyed by its own id", () => {
+    for (const node of ALL_NODES) {
+      expect(SAMPLE_DOCUMENT.nodes[node.id]?.id).toBe(node.id);
+    }
+    expect(Object.keys(SAMPLE_DOCUMENT.nodes)).toHaveLength(ALL_NODES.length);
+  });
+
+  it("reaches every node from a layer through childIds", () => {
+    const ids = new Set(walkFlat(SAMPLE_DOCUMENT, 0).map((node) => node.id));
     for (const node of ALL_NODES) {
       expect(ids.has(node.id)).toBe(true);
     }
   });
 
   it("holds a definition for every component instance", () => {
-    const walk = (nodes: readonly SceneNode[]): SceneNode[] =>
-      nodes.flatMap((node) => (node.kind === "group" ? [node, ...walk(node.children)] : [node]));
-    for (const node of walk(SAMPLE_DOCUMENT.layers[0]?.children ?? [])) {
+    for (const node of walkFlat(SAMPLE_DOCUMENT, 0)) {
       if (node.kind !== "component") continue;
       expect(SAMPLE_DOCUMENT.components[node.componentId]).toBeDefined();
     }
   });
 
   it("holds an asset entry for every image node", () => {
-    const walk = (nodes: readonly SceneNode[]): SceneNode[] =>
-      nodes.flatMap((node) => (node.kind === "group" ? [node, ...walk(node.children)] : [node]));
-    for (const node of walk(SAMPLE_DOCUMENT.layers[0]?.children ?? [])) {
+    for (const node of walkFlat(SAMPLE_DOCUMENT, 0)) {
       if (node.kind !== "image") continue;
       expect(SAMPLE_DOCUMENT.assets[node.assetId]).toBeDefined();
     }
@@ -419,7 +475,7 @@ describe("document/applyNodeStyle", () => {
     const updated = applyNodeStyle(PANEL_GROUP, nodeStyleOf(PANEL_GROUP));
     expect(updated.kind).toBe("group");
     if (updated.kind !== "group") return;
-    expect(updated.children).toHaveLength(PANEL_GROUP.children.length);
+    expect(updated.childIds).toEqual(PANEL_GROUP.childIds);
   });
 
   it("does not mutate the input node", () => {

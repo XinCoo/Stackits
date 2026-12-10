@@ -14,6 +14,7 @@ function rect(id: string): RectNode {
   return {
     id: id as NodeId,
     kind: "rect",
+    parentId: null,
     visible: true,
     locked: false,
     transform: IDENTITY,
@@ -39,9 +40,10 @@ function document(): Document {
         visible: true,
         locked: false,
         transform: IDENTITY,
-        children: [rect("node_default_1")],
+        childIds: ["node_default_1" as NodeId],
       },
     ],
+    nodes: { ["node_default_1" as NodeId]: rect("node_default_1") },
     components: {},
     assets: {},
   };

@@ -6,7 +6,7 @@
  * of backend behaviour (mount guards, viewport bookkeeping).
  */
 
-import type { Document, Node, NodeId, Vec2 } from "@stackits/shared-types";
+import type { Document, Node, NodeId, SceneNode, Vec2 } from "@stackits/shared-types";
 import type {
   HitResult,
   RasterOptions,
@@ -58,7 +58,7 @@ export class HeadlessBackend implements RendererBackend {
     for (const layer of doc.layers) {
       if (!layer.visible) continue;
       if (visibleLayers !== null && !visibleLayers.includes(layer.id)) continue;
-      this.walk(layer.children, options, 1, calls);
+      this.walk(layer.childIds, doc.nodes, options, 1, calls);
     }
 
     this.calls = calls;
@@ -97,19 +97,30 @@ export class HeadlessBackend implements RendererBackend {
     return this.calls;
   }
 
+  /**
+   * Depth-first walk in paint order over ids, resolving each through the node table.
+   *
+   * The ids come from the parent (`Layer.childIds` / `GroupNode.childIds`), never from a node's own
+   * children — schema v2 has no nested children. A dangling id is skipped rather than thrown on,
+   * matching `@stackits/core`'s traversal: this backend must render a half-broken document, and
+   * `validateDocument` is what reports the damage.
+   */
   private walk(
-    nodes: readonly Node[],
+    childIds: readonly NodeId[],
+    nodes: Readonly<Record<NodeId, SceneNode>>,
     options: RenderOptions | undefined,
     parentOpacity: number,
     out: DrawCall[],
   ): void {
-    for (const node of nodes) {
+    for (const id of childIds) {
+      const node = nodes[id];
+      if (node === undefined) continue;
       const drawable = isNodeDrawable(node, options, parentOpacity > 0);
       if (!drawable) continue;
       const resolvedOpacity = parentOpacity * node.opacity;
       out.push({ kind: node.kind, nodeId: node.id, resolvedOpacity });
       if (node.kind === "group") {
-        this.walk(node.children, options, resolvedOpacity, out);
+        this.walk(node.childIds, nodes, options, resolvedOpacity, out);
       }
     }
   }

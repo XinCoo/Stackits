@@ -9,7 +9,7 @@
  * (persisting, logging, notifying the renderer) belong to the service layer that drives them.
  */
 
-import type { DocumentModel, SceneNode } from "./document.js";
+import type { DocumentModel, NodeId } from "./document.js";
 import type { Matrix } from "./matrix.js";
 
 /** Stable identifier for a command instance, so history entries can be referenced and merged. */
@@ -284,14 +284,23 @@ export interface MoveNodeCommand extends Command<DocumentModel> {
 export function createMoveNodeCommand(input: MoveNodeInput): MoveNodeCommand {
   const label = input.label ?? "Move node";
 
-  const replaceTransform = (document: DocumentModel, transform: Matrix): DocumentModel => ({
-    ...document,
-    layers: document.layers.map((layer) => ({
-      ...layer,
-      children: mapNodes(layer.children, input.nodeId, transform),
-    })),
-  });
-
+  // One node table entry is replaced; no ancestor is copied, and no sibling list is touched. On a
+  // 200k-node document that is the difference between O(1) and O(depth x fanout) per edit, which is
+  // why the model moved to a flat table in schema v2 (ADR 0008). Substituting an unknown id is a
+  // no-op rather than an error: a command may outlive the node it targets (redo after a delete that
+  // was undone in another order), and `commands` never invent nodes.
+  const replaceTransform = (document: DocumentModel, transform: Matrix): DocumentModel => {
+    // `MoveNodeInput.nodeId` stays a plain string: it is a UI-facing input, and forcing callers to
+    // brand every literal before calling would be noise. The table itself is keyed by `NodeId`, so the
+    // single conversion lives here, at the boundary where a string becomes a lookup.
+    const key = input.nodeId as NodeId;
+    const previous = document.nodes[key];
+    if (previous === undefined) return document;
+    return {
+      ...document,
+      nodes: { ...document.nodes, [key]: { ...previous, transform } },
+    };
+  };
   return {
     id: `move:${input.nodeId}`,
     label,
@@ -319,20 +328,4 @@ export function createMoveNodeCommand(input: MoveNodeInput): MoveNodeCommand {
  */
 export function isMoveNodeCommand(command: Command<DocumentModel>): command is MoveNodeCommand {
   return "nodeId" in command && "to" in command && "from" in command;
-}
-
-function mapNodes(
-  nodes: readonly SceneNode[],
-  nodeId: string,
-  transform: Matrix,
-): readonly SceneNode[] {
-  return nodes.map((node) => {
-    if (node.id === nodeId) {
-      return { ...node, transform };
-    }
-    if (node.kind === "group") {
-      return { ...node, children: mapNodes(node.children, nodeId, transform) };
-    }
-    return node;
-  });
 }

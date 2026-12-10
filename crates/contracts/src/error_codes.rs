@@ -23,6 +23,11 @@ pub const PARSE_USE_CYCLE: &str = "PARSE_USE_CYCLE";
 pub const PARSE_TOO_LARGE: &str = "PARSE_TOO_LARGE";
 /// A stored document failed a structural integrity check.
 pub const PROJECT_INTEGRITY: &str = "PROJECT_INTEGRITY";
+/// A stored document declares a `schemaVersion` this build cannot read.
+///
+/// Distinct from `PROJECT_CORRUPT`: the bytes are well formed and the version is understood as a
+/// number, it is just not one of ours (schema v1 is rejected, not migrated -- ADR 0008).
+pub const PROJECT_VERSION_UNSUPPORTED: &str = "PROJECT_VERSION_UNSUPPORTED";
 /// A stored document is not decodable at all.
 pub const PROJECT_CORRUPT: &str = "PROJECT_CORRUPT";
 /// An IPC request carried an invalid argument.

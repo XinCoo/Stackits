@@ -13,10 +13,13 @@ import type { HitResult, Viewport } from "@stackits/renderer";
 import type { Document, NodeId, NodePatch, RectNode } from "@stackits/shared-types";
 import { DOCUMENT_SCHEMA_VERSION, IDENTITY } from "@stackits/shared-types";
 
+const MOCK_NODE_ID = "node_mock_1" as NodeId;
+
 function rect(id: string): RectNode {
   return {
     id: id as NodeId,
     kind: "rect",
+    parentId: null,
     visible: true,
     locked: false,
     transform: IDENTITY,
@@ -42,9 +45,10 @@ function document(): Document {
         visible: true,
         locked: false,
         transform: IDENTITY,
-        children: [rect("node_mock_1")],
+        childIds: [MOCK_NODE_ID],
       },
     ],
+    nodes: { [MOCK_NODE_ID]: rect(MOCK_NODE_ID) },
     components: {},
     assets: {},
   };
