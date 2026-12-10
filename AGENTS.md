@@ -98,6 +98,7 @@ H. AppError vs Diagnostic：函数失败用Result<T, AppError>；文档内容问
 | S0-2.2      | 统一 IPC 基座：Rust `ipc/*`、TS `invoke`/`client`、DebugPanel、`tracing` 共享日志、双向 fixtures | `824fa79` |
 | S0-3.1      | 应用外壳：三栏可拖拽布局、深浅主题、快捷键注册表、三 store（app/doc/history）、DebugPanel 挂载 | `473d944` |
 | S0-6.1      | Rust 流式解析骨架：`flat_ast.rs`/`stream.rs`、CLI `parse-bench`、criterion B1–B5 基准 + JSON 报告、ADR 0006（kind 保持 String） | `c0053eb` |
+| S0-5.1      | Renderer 接口消费 + Mock：`createRenderer(kind)` 工厂、`MockRenderer`、`viewport.ts` 统一坐标、ADR 0007（HitResult[]/Uint8Array 偏离） | 见提交历史 |
 ### 3.2 规则落点（改代码前先看这里）
 
 | 硬规则             | 落点                                                                                                                                                                                   | 门禁                                                                  |
@@ -116,6 +117,7 @@ H. AppError vs Diagnostic：函数失败用Result<T, AppError>；文档内容问
 | IPC 基座（S0-2.2） | `apps/desktop/src-tauri/src/ipc/{mod,error,encoding,transfer,commands}.rs`（`AppResult<T>`、json 完整、msgpack/bincode 与 chunked 返回稳定错误码）；`packages/services/src/ipc/{invoke,client}.ts`（传输层 + 四客户端方法）；`apps/ui/src/tauri-bridge.ts` 改为调用 `invokeCommand`；`apps/ui/web/DebugPanel.tsx` | `apps/desktop/src-tauri/tests/ipc_substrate.rs`（真实分发器 11 测试，含 `source=ui`/`source=rs` 日志文件断言与未注册命令反向对照）+ `packages/services/test/ipc.test.ts`（20 测试）+ `pnpm depcheck:arch` |
 | 外壳与状态（S0-3.1） | `packages/core/src/shortcuts.ts`（`ShortcutRegistry`/`parseCombo`/`formatCombo`/`comboFromEvent`，纯逻辑无 DOM）；`apps/ui/src/stores/{app,document,history,editor-stores}.ts`（文档模型唯一真相的读取点，`open` 先 `history.reset` 再 `setDoc`）；`apps/ui/src/{storage,theme}.ts`、`layout/metrics.ts`（策略与纯函数）；`apps/ui/src/shortcuts/bindings.ts`（`SHELL_SHORTCUTS` 7 条）；`apps/ui/web/{App.tsx,layout/AppShell.tsx,layout/Splitter.tsx}`（React 树，只经 store 读） | `pnpm verify`（lint/format/depcheck/build/两条 vitest 链）+ `apps/ui/web/test/app-shell.test.tsx`（17 测试）+ `apps/ui/test/{storage,style-tokens}.test.ts` + `packages/core/test/shortcuts.test.ts` |
 | 主题令牌（S0-3.1） | `apps/ui/web/style.css`（`:root` 与 `[data-theme="dark"]` 各 10 个 `--*` 令牌）；`apps/ui/test/style-tokens.test.ts` 以**源码文本**为准校验：每个 `var()` 都有声明、两主题令牌集相同、名称全小写、无未使用令牌 | `pnpm test`；回归实测：把 `var(--ink)` 改为 `var(--Ink)` → 3 测试失败；把 `--danger` 改名 → 3 测试失败 |
+| Renderer 工厂（S0-5.1） | `packages/renderer/src/factory.ts`（`RENDERER_KINDS`/`isRendererKind`/`createRenderer(kind,opts)`；`konva` 抛 `RendererKindNotImplementedError{plannedIn:"S0-5.2"}`，未知 kind 抛 `UnknownRendererKindError{knownKinds}`）；`mock-renderer.ts`（`MockCall` 12 种、`recordedCalls/callsOf/countOf/clearCalls`、`dispose` 幂等且终态）；`viewport.ts`（`assertValidViewport`/`createViewport`/`screenToDocumentPoint`/`documentToScreenPoint`，唯一坐标实现）；`errors.ts`（进程内错误类型，不进 shared-types）；ADR 0007 | `packages/renderer/test/mock-renderer.test.ts`（60 测试）+ `packages/renderer/test/package-surface.test.ts`（5 测试：`src/renderer.ts` 无 `/konva/i`、无 konva import、接口无 `Blob`/`ImageData`/`HTMLCanvasElement`、`dependencies` 恰为 shared-types）+ `pnpm depcheck:arch` |
 ### 3.3 门禁清单（收尾必跑）
 
 ```

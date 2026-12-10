@@ -37,6 +37,7 @@
     "bundle:story:s0-1-4": "node scripts/bundle-story-s0-1-4.mjs",
     "bundle:story:s0-3-1": "node scripts/bundle-story-s0-3-1.mjs",
     "bundle:story:s0-6-1": "node scripts/bundle-story-s0-6-1.mjs",
+    "bundle:story:s0-5-1": "node scripts/bundle-story-s0-5-1.mjs",
     "typecheck:web": "pnpm --filter @stackits/ui typecheck:web"
   },
   "devDependencies": {

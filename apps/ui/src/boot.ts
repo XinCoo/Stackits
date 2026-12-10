@@ -9,7 +9,7 @@
 
 import type { Document } from "@stackits/shared-types";
 import type { Renderer, RendererBackend } from "@stackits/renderer";
-import { createRenderer } from "@stackits/renderer";
+import { createRendererForBackend } from "@stackits/renderer";
 import type { PagePreset } from "@stackits/services";
 import { createDocument } from "@stackits/services";
 
@@ -47,7 +47,7 @@ export function bootEditor(options: BootEditorOptions): EditorSession {
     width: document.canvas.width,
     height: document.canvas.height,
   };
-  const renderer = createRenderer(options.backend, viewport.width, viewport.height);
+  const renderer = createRendererForBackend(options.backend, viewport.width, viewport.height);
   renderer.mount(options.hostId);
   renderer.render(document);
 

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_HIT_TOLERANCE,
   DefaultRenderer,
-  createRenderer,
+  createRendererForBackend,
   createViewport,
 } from "@stackits/renderer";
 import { HeadlessBackend } from "@stackits/renderer";
@@ -67,7 +67,7 @@ describe("DefaultRenderer", () => {
   });
 
   it("is unmounted until mount is called", () => {
-    const renderer = createRenderer(new HeadlessBackend());
+    const renderer = createRendererForBackend(new HeadlessBackend());
     expect(renderer.isMounted()).toBe(false);
     renderer.mount("host");
     expect(renderer.isMounted()).toBe(true);
@@ -76,7 +76,7 @@ describe("DefaultRenderer", () => {
   });
 
   it("refuses every drawing operation before mount", () => {
-    const renderer = createRenderer(new HeadlessBackend());
+    const renderer = createRendererForBackend(new HeadlessBackend());
     expect(() => renderer.render(document())).toThrowError(/mount/i);
     expect(() => renderer.hitTest(document(), { x: 0, y: 0 })).toThrowError(/mount/i);
     expect(() => renderer.screenToDocument({ x: 0, y: 0 })).toThrowError(/mount/i);
@@ -84,7 +84,7 @@ describe("DefaultRenderer", () => {
   });
 
   it("refuses to draw after unmount", () => {
-    const renderer = createRenderer(new HeadlessBackend());
+    const renderer = createRendererForBackend(new HeadlessBackend());
     renderer.mount("host");
     renderer.unmount();
     expect(() => renderer.render(document())).toThrowError(/mount/i);
@@ -92,7 +92,7 @@ describe("DefaultRenderer", () => {
 
   it("forwards render to the backend", () => {
     const backend = new HeadlessBackend();
-    const renderer = createRenderer(backend);
+    const renderer = createRendererForBackend(backend);
     renderer.mount("host");
 
     renderer.render(document());
@@ -101,12 +101,12 @@ describe("DefaultRenderer", () => {
   });
 
   it("uses a 1:1 viewport by default", () => {
-    const renderer = createRenderer(new HeadlessBackend(), 1024, 768);
+    const renderer = createRendererForBackend(new HeadlessBackend(), 1024, 768);
     expect(renderer.getViewport()).toEqual(createViewport(1024, 768));
   });
 
   it("stores an explicit viewport passed to render", () => {
-    const renderer = createRenderer(new HeadlessBackend());
+    const renderer = createRendererForBackend(new HeadlessBackend());
     renderer.mount("host");
     const zoomed = { ...createViewport(10, 10), zoom: 4 };
 
@@ -116,7 +116,7 @@ describe("DefaultRenderer", () => {
   });
 
   it("updates the viewport through setViewport", () => {
-    const renderer = createRenderer(new HeadlessBackend());
+    const renderer = createRendererForBackend(new HeadlessBackend());
     const next = { ...createViewport(10, 10), zoom: 2 };
     renderer.setViewport(next);
     expect(renderer.getViewport()).toEqual(next);
@@ -124,7 +124,7 @@ describe("DefaultRenderer", () => {
 
   it("does nothing on redraw before anything has been rendered", () => {
     const backend = new HeadlessBackend();
-    const renderer = createRenderer(backend);
+    const renderer = createRendererForBackend(backend);
     renderer.mount("host");
     expect(() => renderer.redraw()).not.toThrow();
     expect(backend.recordedCalls()).toHaveLength(0);
@@ -132,7 +132,7 @@ describe("DefaultRenderer", () => {
 
   it("replays the last document on redraw", () => {
     const backend = new HeadlessBackend();
-    const renderer = createRenderer(backend);
+    const renderer = createRendererForBackend(backend);
     renderer.mount("host");
     renderer.render(document());
 
@@ -143,7 +143,7 @@ describe("DefaultRenderer", () => {
 
   it("forgets the last document on unmount", () => {
     const backend = new HeadlessBackend();
-    const renderer = createRenderer(backend);
+    const renderer = createRendererForBackend(backend);
     renderer.mount("host");
     renderer.render(document());
     renderer.unmount();
@@ -162,7 +162,7 @@ describe("DefaultRenderer", () => {
       hitTolerance.seen = tolerance;
       return original(_doc, _point, tolerance);
     };
-    const renderer = createRenderer(spyBackend);
+    const renderer = createRendererForBackend(spyBackend);
     renderer.mount("host");
 
     renderer.hitTest(document(), { x: 1, y: 1 });
@@ -173,7 +173,7 @@ describe("DefaultRenderer", () => {
   });
 
   it("converts coordinates using the current viewport", () => {
-    const renderer = createRenderer(new HeadlessBackend());
+    const renderer = createRendererForBackend(new HeadlessBackend());
     renderer.mount("host");
     renderer.setViewport({
       width: 100,
@@ -196,7 +196,7 @@ describe("DefaultRenderer", () => {
       seen.pixelRatio = options.pixelRatio;
       return Promise.resolve(new Uint8Array([1, 2, 3]));
     };
-    const renderer = createRenderer(backend);
+    const renderer = createRendererForBackend(backend);
     renderer.mount("host");
     renderer.setViewport({ ...createViewport(10, 10), devicePixelRatio: 2 });
 
@@ -213,7 +213,7 @@ describe("DefaultRenderer", () => {
       seen.mimeType = options.mimeType;
       return Promise.resolve(new Uint8Array());
     };
-    const renderer = createRenderer(backend);
+    const renderer = createRendererForBackend(backend);
     renderer.mount("host");
 
     await renderer.toRaster({ mimeType: "image/jpeg", quality: 0.8 });
