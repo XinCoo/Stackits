@@ -98,7 +98,7 @@ H. AppError vs Diagnostic：函数失败用Result<T, AppError>；文档内容问
 | S0-2.2      | 统一 IPC 基座：Rust `ipc/*`、TS `invoke`/`client`、DebugPanel、`tracing` 共享日志、双向 fixtures | `824fa79` |
 | S0-3.1      | 应用外壳：三栏可拖拽布局、深浅主题、快捷键注册表、三 store（app/doc/history）、DebugPanel 挂载 | `473d944` |
 | S0-6.1      | Rust 流式解析骨架：`flat_ast.rs`/`stream.rs`、CLI `parse-bench`、criterion B1–B5 基准 + JSON 报告、ADR 0006（kind 保持 String） | `c0053eb` |
-| S0-5.1      | Renderer 接口消费 + Mock：`createRenderer(kind)` 工厂、`MockRenderer`、`viewport.ts` 统一坐标、ADR 0007（HitResult[]/Uint8Array 偏离） | 见提交历史 |
+| S0-5.1      | Renderer 接口消费 + Mock：`createRenderer(kind)` 工厂、`MockRenderer`、`viewport.ts` 统一坐标、ADR 0007（HitResult[]/Uint8Array 偏离） | `a47d0cc` |
 ### 3.2 规则落点（改代码前先看这里）
 
 | 硬规则             | 落点                                                                                                                                                                                   | 门禁                                                                  |
