@@ -96,6 +96,16 @@ module.exports = {
       from: {},
       to: { circular: true },
     },
+    {
+      name: "ui-src-does-not-import-react",
+      comment:
+        "apps/ui/src/ is pure logic (stores, storage, theme, metrics) and must be runnable under " +
+        "Node in unit tests. React belongs in apps/ui/web/ only; importing it from src/ would pull " +
+        "the renderer-facing tree into the headless test path and break the S0-3.1 layering.",
+      severity: "error",
+      from: { path: "(^|/)apps/ui/src/" },
+      to: { path: ["^react$", "^react-dom$", "(^|/)node_modules/(react|react-dom)/"] },
+    },
   ],
 
   options: {

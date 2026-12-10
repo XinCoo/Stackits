@@ -2,13 +2,13 @@
 
 > 本文件由 DSH 在每个会话首轮自动加载为项目记忆，是后续所有 Story 的约束源。
 >
-> - **第一节是调用方提供的【P0总纲V2.2】原文**（来源：`提示词.docx` + 会话内 V2.2 增量说明），**逐字保留，不得改写、不得删减**。
+> - **第一节是调用方提供的【P0总纲V2.3】原文**（来源：`提示词.docx` + 会话内 V2.2 → V2.3 增量说明），**逐字保留，不得改写、不得删减**。
 > - 第二、三节是**本仓库的落地现状**，随代码演进维护；它们不覆盖第一节，只回答"规则落在哪、哪些还没落"。
 > - 规则冲突时：**第一节 > 第二、三节 > 任何历史文档**。历史文档（`docs/story-*.md`、`docs/p0-prompt-system.md` 里的 V2 P0 段）若与第一节不一致，以第一节为准。
 
 ---
 
-## 一、【P0总纲V2.2】原文
+## 一、【P0总纲V2.3】原文
 
 你是Stackits项目的资深全栈工程师。Stackits是面向科研论文绘图的桌面SVG编辑器，核心目标：离线优先、50MB/20万节点大文件流畅、科研规范内建、AI生成SVG可清理可微调、买断制一码一机。
 
@@ -36,12 +36,23 @@
 12. 跨语言错误只用稳定错误码；禁止前端解析message。
 13. 新增跨语言边界必须有契约测试与性能证据；单语言能达标则不混合。
 
-【防错自检 A–E（基于实际缺陷，每个Story必须逐条核对，不涉及也写"不涉及"）】
+【防错自检 A–H（每个Story必须逐条核对，不涉及也写"不涉及"及依据）】
 A. 属性/键名大小写：SVG属性是驼峰（viewBox/foreignObject/preserveAspectRatio）。凡读写SVG属性，必须用原始大小写，并写单测验证。
-B. 命名空间属性：xlink:href、xml:space 等带前缀属性不能当普通属性；当前M0已归一化为local name（见ADR 0003），新代码若引入前缀区分须同步更新ADR与测试。
+B. 命名空间属性：xlink:href、xml:space 等带前缀属性不能当普通属性；当前M0已归一化为local name（ADR 0003），新代码若引入前缀区分须同步更新ADR与测试。
 C. 属性取值：缺失/空值/非法单位必须显式测试，不能假设返回Some。
 D. 正则捕获组：任何用正则做校验/提取的脚本，捕获组索引必须与分组数对齐，写测试防"两边都空所以通过"。
 E. CLI参数解析：--key=value 与 --key value 都支持；未知参数、缺失值、空值一律抛错，禁止静默吞值。
+F. Windows测试二进制与系统DLL：crate依赖tauri/windows原生功能时，cargo test的test binary不继承tauri_build注入的side-by-side manifest，可能STATUS_ENTRYPOINT_NOT_FOUND（0xC0000139）。若test目标链接tauri，必须在build.rs用cargo:rustc-link-arg-tests注入manifest，并写一条调用Windows API的测试证明加载成功。参考S0-1.4的build.rs + tests/test-manifest.xml。
+G. Windows文本写入：PowerShell的Set-Content/Out-File写UTF-8默认带BOM或破坏换行。写源文件一律用[System.IO.File]::WriteAllText带UTF8Encoding(false)，或用Node/Python。.editorconfig强制charset=utf-8、end_of_line=lf兜底。
+H. AppError vs Diagnostic：函数失败用Result<T, AppError>；文档内容问题用Diagnostic收集在FlatAst.diagnostics。两者不可混用——Story写"返回Diagnostic"但函数签名是Result时，以函数签名为准并在自检表记录。
+
+【冲突裁决规则】
+- 当Story提示词与ADR冲突时，以ADR为准，在自检表记录"Story原文X，按ADR改为Y，理由Z"。AI不应盲从Story措辞。
+- ADR编号遇已占用时按顺序取下一个可用号，并在正文首段记录偏离。禁止重编号已提交的ADR。
+
+【交付文档硬约束】
+- 交付文档内所有路径必须是仓库相对路径，禁止绝对路径（D:\...、/Users/...、D:/...）。
+- "截图已附""已实测"等断言必须给出可核验的路径或用例名，否则删除该措辞。
 
 【代码规范】
 - TypeScript strict，禁止any（必要时unknown+收窄）；exactOptionalPropertyTypes开启。
@@ -62,7 +73,7 @@ E. CLI参数解析：--key=value 与 --key value 都支持；未知参数、缺�
 
 1. **每个 Story 开工前**：读第一节；涉及模型/渲染/解析/格式改动时，再读 `docs/adr/0001-monorepo.md`、`docs/adr/0002-hybrid-language.md`、`docs/adr/0003-namespace-localname.md`。
 2. **涉及跨语言时**：先出契约变更清单（TS schema / Rust serde / 错误码 / fixtures 四个面），再写代码——契约唯一源在 `packages/shared-types/src/contracts/`，Rust 侧是镜像，不是第二真相。
-3. **收尾时**：自检表必须两段齐全（AC + 防错自检 A–E），并跑完第三节的"门禁"清单。
+3. **收尾时**：自检表必须两段齐全（AC + 防错自检 A–H），并跑完第三节的"门禁"清单。
 4. 提示词模板（P1 架构约束 / P2 Epic / P3 Story / P4 审查 / P5 测试门禁 / P6 调试 / P7 交接）见 `docs/p0-prompt-system.md`；其中 P0 段落是 **V2 历史文本，已被本文第一节取代**。
 5. 开发环境、网络代理策略、门禁含义见 `docs/dev-setup.md`。
 
@@ -109,7 +120,7 @@ E. CLI参数解析：--key=value 与 --key value 都支持；未知参数、缺�
 ```
 pnpm lint            # eslint flat config
 pnpm format:check    # prettier（忽略生成物：contracts/__fixtures__、docs/story-*-files.md）
-pnpm depcheck:arch   # dependency-cruiser，7 条规则
+pnpm depcheck:arch   # dependency-cruiser，8 条规则
 pnpm -r build        # tsc project references
 pnpm test            # vitest
 cargo fmt --all -- --check
@@ -123,7 +134,7 @@ cargo test --workspace
 
 | V2.2 要求                                             | 现状                                                                                                                                                             | 计划落点                                           |
 | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| `rust-toolchain.toml` 钉 1.87.0                       | **已落地**：根 `rust-toolchain.toml` `channel = "1.87.0"`，`rustup show active-toolchain` 显示 `(overridden by 'D:\DSH\Stackits\rust-toolchain.toml')`；根 `Cargo.toml` 的 `rust-version` 同步为 1.87 | 已完成（S0-2.1）                                   |
+| `rust-toolchain.toml` 钉 1.87.0                       | **已落地**：根 `rust-toolchain.toml` `channel = "1.87.0"`，`rustup show active-toolchain` 显示 `(overridden by rust-toolchain.toml)`；根 `Cargo.toml` 的 `rust-version` 同步为 1.87 | 已完成（S0-2.1）                                   |
 | `.nvmrc`                                              | **不存在**；Node 版本只由 `engines.node: ">=22 <25"` 约束                                                                                                        | S0-8.1（CI 骨架）                                  |
 | `ADR 0003`（命名空间归一化）                          | **已补写**：`docs/adr/0003-namespace-localname.md`                                                                                                               | 已完成                                           |
 | 包级 tsconfig 显式声明 `lib`/`types`                  | `packages/shared-types` 与 `apps/ui/web` 已声明（`lib` + `types`）；`apps/desktop`、`core`、`renderer`、`services` 仍继承基座 `lib:["ES2023"]`、`types:[]`（尚未触及 DOM/Node API） | 触及 DOM/Node API 的包在对应 Story 内补            |
@@ -149,4 +160,38 @@ cargo test --workspace
 | `parse_length` 未覆盖空字符串与非法单位大小写                  | `length_units_convert` 原只测 `"10"`/`"10px"`/`"10pt"`/`"1in"`/`"0"`/`"-5"`/`"auto"`                                                      | **已补测**：`length_units_convert` 增 `parse_length("")==None`、`parse_length("10PX")==Some(10.0)` |
 | 包级 `lib`/`types` 未全部显式声明                              | 见 §3.4 对应行                                                                                                                            | 仍开放：各包触及 DOM/Node API 时补齐（不是预先补）                            |
 
-关于 防错自检 C 的现阶段结论：**已覆盖**。`parse_length` 的空值/非法单位大小写与 `ElementFrame::attribute` 的缺失/空值/合法值均已写入入库单测，S0-6.1 自检表可据此写“已核对通过”。
+关于 防错自检 C 的现阶段结论：**已覆盖**。`parse_length` 的空值/非法单位大小写与 `ElementFrame::attribute` 的缺失/空值/合法值均已写入入库单测，S0-6.1 自检表可据此写"已核对通过"。
+
+---
+
+## Known technical debt (M0)
+
+1. 手写 tracing::Subscriber（S0-2.2）：因网络中断无法拉取 tracing-subscriber/tracing-appender，logging.rs 直接实现 tracing::Subscriber。已知坑：span生命周期、filter、并发写入锁粒度、日志轮转缺失。M1网络恢复后评估替换为 tracing-subscriber + tracing-appender，logging.rs对外API保持不变。
+
+2. apps/desktop 暂缓 src-tauri（S0-1.1偏离，S0-2.1恢复）：已恢复，非债务，仅记录历史。
+
+3. xlink:href 与 href 归一化（ADR 0003）：M0有意取舍。M1触发条件：需要精确往返原始SVG属性前缀时，在FlatNode增加`qualifiedName?: string`。
+
+## 分层规则
+
+### apps/ui 双层结构（S0-3.1起）
+
+- `apps/ui/src/` = 纯逻辑（stores、storage、theme、metrics），可在 Node 下单测，不 import React。
+- `apps/ui/web/` = React 组件（App.tsx、layout/、DebugPanel），只读 store、不写业务逻辑。
+- 新增文件按此规则归属；边界由 `pnpm depcheck:arch` 校验（新增规则 `ui-src-does-not-import-react`：`apps/ui/src/` 不得 import `react`/`react-dom`）。
+
+### 错误语义（规则 H）
+
+- 函数失败：`Result<T, AppError>`，code 为稳定错误码。
+- 文档内容问题：`Diagnostic` 收集在 `FlatAst.diagnostics`，不中断解析。
+- 前端只按 code 分支，不解析 message。
+
+## M0 出口实测清单（Windows 人工，截图/录屏留证）
+
+1. `pnpm tauri dev` 启动空窗口（S0-2.1 AC1）。
+2. 关闭重开，窗口尺寸/位置恢复（S0-2.1 AC3）。
+3. 二次启动，聚焦已有窗口（S0-2.1 AC4）。
+4. WebView2 控制台出现 `[stackits] open`（S0-2.1 AC2）与 `stackits-geom ok` / `stackits-font ok`（S0-1.4 AC3）。
+5. 打开 B1 SVG，画布出现节点（S0-5.2 完成后）。
+6. 保存 `.stackits`，重开往返一致（S0-4.2 完成后）。
+7. `pnpm bench:gate` 出报告，Konva 在 B5 上的真实帧率/内存数据（S0-7.2 完成后）。

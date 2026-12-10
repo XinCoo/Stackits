@@ -43,6 +43,20 @@ serde_json = { workspace = true }
 # S0-2.1: the app crate reuses the S0-1.3 contract types (architecture rule 12 - one error shape
 # across the IPC boundary) and the frozen policy tables, so the parser is a dependency, not a copy.
 stackits-parser = { workspace = true }
+# S0-1.4: `geom_ping` / `font_ping` exist so the two new skeleton crates are proven callable from
+# the host, not merely compiled. Both are MIT/Apache-2.0 (rule 10).
+stackits-geom = { workspace = true }
+stackits-font = { workspace = true }
+# S0-2.2: the IPC substrate's Rust half needs the contract crate directly (it already reached the
+# app through `stackits-parser`'s re-export) and the `tracing` facade for `source=rs` records.
+stackits-contracts = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+# S0-1.4 (AC3): `tauri`'s `test` feature ships `MockRuntime`, which lets `tests/probes_ipc.rs` push
+# a real `InvokeRequest` through the real dispatcher without opening a window. It is a
+# dev-dependency so the feature never reaches the shipped binary.
+tauri = { workspace = true, features = ["test"] }
 
 [lints]
 workspace = true
@@ -60,6 +74,33 @@ workspace = true
 
 fn main() {
     tauri_build::build();
+    embed_common_controls_manifest_in_test_binaries();
+}
+
+/// Embed the Common-Controls v6 side-by-side manifest into this crate's **test** binaries.
+///
+/// `tauri` imports `TaskDialogIndirect` from `comctl32.dll`. That export exists only in the
+/// Common-Controls *v6* assembly, which Windows activates when the executable carries a manifest
+/// requesting `Microsoft.Windows.Common-Controls` 6.0.0.0. `tauri_build::build()` embeds such a
+/// manifest into the application binary, but nothing does the same for `target/debug/deps/*.exe`
+/// test binaries, so every `cargo test` executable that touches `tauri` died during load with
+/// STATUS_ENTRYPOINT_NOT_FOUND (0xC0000139) before `main` ran.
+///
+/// The linker directive is scoped to test targets, so the application binary keeps the manifest
+/// its build script produced.
+fn embed_common_controls_manifest_in_test_binaries() {
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target_os != "windows" {
+        return;
+    }
+
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/test-manifest.xml");
+    println!("cargo:rerun-if-changed={}", manifest.display());
+    println!("cargo:rustc-link-arg-tests=/MANIFEST:EMBED");
+    println!(
+        "cargo:rustc-link-arg-tests=/MANIFESTINPUT:{}",
+        manifest.display()
+    );
 }
 ```
 
@@ -177,14 +218,20 @@ fn main() {
 pub mod commands;
 pub mod errors;
 pub mod events;
+// S0-2.2: the IPC substrate. `ipc` holds the transport (codec, transfer plan, envelope commands);
+// `logging` is the single owner of the log file both halves write to.
+pub mod ipc;
+pub mod logging;
 pub mod menu;
 pub mod paths;
 pub mod recent;
 pub mod state;
-
 use tauri::{AppHandle, Manager, WindowEvent};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags, WindowExt};
 
+use std::sync::Arc;
+
+use crate::logging::{LogState, SharedSink};
 use crate::menu::MenuAction;
 use crate::recent::RecentPersistence;
 use crate::state::AppState;
@@ -268,6 +315,37 @@ pub fn run() -> tauri::Result<()> {
             let state = load_recents(&handle);
             let recents = state.recents();
             app.manage(state);
+            // S0-2.2: open the log file before anything else can log. A failure here must not
+            // stop the launch - an offline-first editor has to open on a read-only disk - so the
+            // error goes to stderr and the app continues with no file sink at all.
+            let sink: Option<SharedSink> = match app.path().app_log_dir() {
+                Ok(dir) => match crate::logging::LogSink::open(&dir) {
+                    Ok(opened) => {
+                        let shared = Arc::new(opened);
+                        if let Err(error) = crate::logging::init_tracing(Arc::clone(&shared)) {
+                            eprintln!(
+                                "stackits: could not install the tracing subscriber: {error}"
+                            );
+                        }
+                        Some(shared)
+                    },
+                    Err(error) => {
+                        eprintln!(
+                            "stackits: could not open the log file in {}: {error}",
+                            dir.display()
+                        );
+                        None
+                    },
+                },
+                Err(error) => {
+                    eprintln!("stackits: could not resolve the app log directory: {error}");
+                    None
+                },
+            };
+            // Managed as `Option<SharedSink>` rather than as a bare sink so a launch whose log
+            // directory failed still starts; the logging command then reports the gap by code
+            // instead of panicking on missing state.
+            app.manage(LogState::new(sink));
 
             let built = menu::build_menu(&handle, &recents)?;
             menu::install(&handle, built)?;
@@ -307,6 +385,16 @@ pub fn run() -> tauri::Result<()> {
             commands::get_recent_files,
             commands::add_recent_file,
             commands::get_app_info,
+            // S0-1.4: reachability probes for the two new skeleton crates.
+            commands::geom_ping,
+            commands::font_ping,
+            // S0-2.2: the IPC substrate's own commands. They are what the frontend's transport talks
+            // to before any business command exists; `get_app_info` above is the substrate's fourth
+            // command and is re-exported by `ipc::commands` rather than registered twice.
+            ipc::commands::ping,
+            ipc::commands::echo,
+            ipc::commands::echo_encoded,
+            ipc::commands::log_error,
         ])
         .run(tauri::generate_context!())
 }
@@ -1176,6 +1264,7 @@ use crate::menu::{self, MenuAction};
 use crate::paths;
 use crate::recent;
 use crate::state::AppState;
+use stackits_geom::Vec2;
 use stackits_parser::contracts::AppError;
 
 /// Entry in the recent list as seen by the frontend. Field names are camelCase at the IPC boundary.
@@ -1463,16 +1552,9 @@ pub fn get_app_info() -> AppInfo {
         version: env!("CARGO_PKG_VERSION").to_string(),
     }
 }
-
-/// Information shown in Help > About.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct AppInfo {
-    /// Product name.
-    pub name: String,
-    /// Semver from the app crate's `Cargo.toml`.
-    pub version: String,
-}
+/// Re-exported from the contract crate: it crosses the IPC boundary, so `stackits-contracts` is
+/// its declaring home (architecture rule 11), exactly as for `AppError`.
+pub use stackits_contracts::AppInfo;
 
 /// Report the shapes the frontend may rely on, so a contract drift is visible without reading code.
 ///
@@ -1492,6 +1574,48 @@ pub fn contract_probe() -> serde_json::Value {
         "saveExtension": paths::SAVE_EXTENSION,
         "maxRecent": recent::MAX_RECENT,
     })
+}
+/// Prove `stackits-geom` is callable from the host (S0-1.4).
+///
+/// The story asks for a command that returns `String`, so this is a probe rather than an API: it
+/// exercises the two functions the crate is meant to be used through — the flattened identity matrix
+/// (rule 3) and a point-set bounding box — and reports their results. A crate that compiles but
+/// cannot be reached from the webview would pass `cargo build` and still be dead code.
+#[tauri::command]
+#[must_use]
+pub fn geom_ping() -> String {
+    let identity = stackits_geom::matrix_identity();
+    let bounds = stackits_geom::bounds_of_points(&[Vec2::new(0.0, 0.0), Vec2::new(4.0, 2.0)]);
+    let bounds_text = bounds.map_or_else(
+        || "none".to_string(),
+        |[x, y, width, height]| format!("x={x} y={y} w={width} h={height}"),
+    );
+    // Rendered from the slice rather than destructured into `a`..`f`: the six names would all be
+    // single characters, which reads worse than the array order (rule 3 fixes that order as
+    // a, b, c, d, e, f) and needs a lint exception to say so.
+    let coefficients = identity
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!("stackits-geom ok: identity=[{coefficients}] bounds=({bounds_text})")
+}
+
+/// Prove `stackits-font` is callable from the host (S0-1.4).
+///
+/// Uses the empty-byte path deliberately: it is the one branch that must answer without a font file,
+/// so the probe stays hermetic and runs the same on every machine. The returned text states the
+/// result rather than asserting it, because a probe is meant to be readable in a log.
+#[tauri::command]
+#[must_use]
+pub fn font_ping() -> String {
+    let has_a = stackits_font::has_glyph(&[], 'A');
+    let checked = stackits_font::has_glyph_checked(&[], 'A');
+    let checked_text = match checked {
+        Ok(value) => format!("ok({value})"),
+        Err(error) => format!("err({})", error.code),
+    };
+    format!("stackits-font ok: has_glyph(empty, 'A')={has_a} checked={checked_text}")
 }
 
 /// Rebuild the menu from `recents`, ignoring the error.
@@ -1575,6 +1699,23 @@ mod tests {
         let json = serde_json::to_value(&entry).unwrap();
         assert_eq!(json["path"], serde_json::json!("C:\\figures\\panel-a.svg"));
         assert_eq!(json["name"], serde_json::json!("panel-a.svg"));
+    }
+    #[test]
+    fn geom_ping_reports_the_identity_and_the_bounds() {
+        let text = geom_ping();
+        assert!(text.starts_with("stackits-geom ok:"));
+        assert!(text.contains("identity=[1 0 0 1 0 0]"), "got {text}");
+        assert!(text.contains("w=4"), "got {text}");
+        assert!(text.contains("h=2"), "got {text}");
+    }
+
+    #[test]
+    fn font_ping_reports_no_glyph_for_empty_bytes() {
+        let text = font_ping();
+        assert!(text.starts_with("stackits-font ok:"));
+        assert!(text.contains("has_glyph(empty, 'A')=false"), "got {text}");
+        // The checked variant reports the stable code, never the message (rule 12).
+        assert!(text.contains("err(IPC_INVALID_ARG)"), "got {text}");
     }
 }
 ```
@@ -2267,228 +2408,86 @@ createRoot(container).render(
 
 ```tsx
 /**
- * The placeholder editor shell (S0-2.1).
+ * The application root (S0-3.1).
  *
- * This is a *host* story, not an editor story: the goal is to prove the window, the menu, the
- * dialogs, the recent list and the window geometry work end to end against a real Tauri runtime.
- * The React tree is therefore one screen with no state library — Zustand arrives with the real
- * three-pane layout in S0-3.1, and inventing a store here would only have to be thrown away.
+ * Owns the two things that must exist exactly once per window and must survive a re-render: the store
+ * bundle and the theme/media-query wiring. Everything visual below it is {@link AppShell}.
  *
- * What it does do honestly:
- * * boots a real session through `bootEditor` so the renderer seam is exercised on every launch
- *   (the backend is `HeadlessBackend` until Konva lands in S0-5.2, which is exactly what the seam
- *   is for);
- * * shows the recent list the Rust host owns, and lets a click re-open an entry;
- * * prints the chosen path to the console, which is the AC2 evidence;
- * * reports every host error by `code`, never by parsing `message` (architecture rule 12).
+ * ## Why the stores are created here and not in `main.tsx`
  *
- * `no-console` is off for this file on purpose: S0-2.1's acceptance evidence for the dialog and
- * menu wiring is literally "the path shows up in the frontend console", so the calls are the test
- * harness, not stray debugging.
+ * `main.tsx` creates the React root; this component creates the session. Keeping them apart means a
+ * test can mount `<App/>` on its own and get a complete, isolated editor — no shared module state, no
+ * leaked `localStorage` subscription between files. The one thing `App` must not do is re-create the
+ * bundle on a re-render, so it is built inside a lazy `useState` initialiser with no dependencies.
+ *
+ * ## StrictMode and the store lifetime
+ *
+ * React 18's `StrictMode` mounts, unmounts and remounts every component in development, which means
+ * the effect that detaches persistence runs once before the "real" mount. `dispose()` only removes the
+ * store's `subscribe` callback — it does not clear state — so the bundle keeps its document and its
+ * persisted preferences across that cycle. Creating the bundle in a `useState` initialiser (rather
+ * than in an effect) is what makes the second mount reuse the first mount's stores instead of
+ * rebuilding them from `localStorage`.
  */
 
-/* eslint-disable no-console -- console output is the AC2 evidence for this story */
-
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactElement } from "react";
 
 import { HeadlessBackend } from "@stackits/renderer";
-import {
-  bootEditor,
-  getRecentFiles,
-  isDesktopHost,
-  onMenuEvent,
-  pickOpenFile,
-  pickSaveFile,
-  pruneRecentFiles,
-  pushRecentFile,
-  toAppError,
-  type EditorSession,
-  type MenuEventPayload,
-  type RecentFile,
-} from "@stackits/ui";
+import { bootEditor, createEditorStores, probeStorage } from "@stackits/ui";
+import type { EditorStores } from "@stackits/ui";
 
-/** Host element the renderer mounts into. */
-const CANVAS_HOST_ID = "stackits-canvas";
+import { DebugPanel } from "./DebugPanel.js";
+import { AppShell } from "./layout/AppShell.js";
+import { EditorStoresProvider, WebThemeProvider } from "./stores-context.js";
 
-/** One line of feedback for the user. */
-interface StatusLine {
-  readonly tone: "info" | "error";
-  readonly text: string;
+/**
+ * Build the store bundle once per mount.
+ *
+ * @returns The bundle, with persistence attached to `localStorage` when it is usable.
+ */
+function useStores(): EditorStores {
+  const [stores] = useState<EditorStores>(() => {
+    // `probeStorage` returns `null` when the webview refuses storage (private mode, a locked-down
+    // profile); the stores then run in memory and the status bar says so. Passing `window.localStorage`
+    // directly would throw a `SecurityError` at construction instead.
+    const storage = probeStorage(typeof window === "undefined" ? null : window.localStorage);
+    return createEditorStores({ storage });
+  });
+
+  // One session, created for its document — deliberately *not* mounted into the DOM. The canvas host
+  // is a plain `div` in this story; S0-5.2 attaches the renderer to it. Booting here keeps the
+  // renderer seam exercised on every launch, which is the only reason it earns its place.
+  useEffect(() => {
+    const session = bootEditor({
+      hostId: "stackits-canvas",
+      backend: new HeadlessBackend(),
+      documentName: "Untitled",
+      pagePreset: "single-column",
+    });
+
+    stores.open(session.document, null);
+
+    return (): void => {
+      session.renderer.unmount();
+      stores.close();
+      stores.dispose();
+    };
+  }, [stores]);
+
+  return stores;
 }
 
-/** The placeholder shell. */
+/** The editor application. */
 export function App(): ReactElement {
-  const [recents, setRecents] = useState<readonly RecentFile[]>([]);
-  const [status, setStatus] = useState<StatusLine>({
-    tone: "info",
-    text: isDesktopHost() ? "Ready" : "Running outside Tauri — host features are inert",
-  });
-  const [openedPath, setOpenedPath] = useState<string | null>(null);
-
-  const session: EditorSession = useMemo(
-    () =>
-      bootEditor({
-        hostId: CANVAS_HOST_ID,
-        backend: new HeadlessBackend(),
-        documentName: "Untitled",
-        pagePreset: "single-column",
-      }),
-    [],
-  );
-
-  const refreshRecents = useCallback(async (): Promise<void> => {
-    try {
-      setRecents(await pruneRecentFiles());
-    } catch (error) {
-      const appError = toAppError(error);
-      setStatus({ tone: "error", text: `${appError.code}: ${appError.message}` });
-    }
-  }, []);
-
-  const openFile = useCallback(async (): Promise<void> => {
-    try {
-      const picked = await pickOpenFile();
-      if (picked === null) {
-        // A plain browser, or the user cancelled: both are non-events, not errors.
-        return;
-      }
-      // AC2: the chosen path is visible in the frontend console.
-      console.info("[stackits] open", picked.path, `(${picked.extension})`);
-      setOpenedPath(picked.path);
-      setStatus({ tone: "info", text: `Opened ${picked.path}` });
-      setRecents(await getRecentFiles());
-    } catch (error) {
-      const appError = toAppError(error);
-      console.error("[stackits] open failed", appError.code, appError.message);
-      setStatus({ tone: "error", text: `${appError.code}: ${appError.message}` });
-    }
-  }, []);
-
-  const openRecent = useCallback(async (path: string): Promise<void> => {
-    try {
-      const updated = await pushRecentFile(path);
-      console.info("[stackits] open recent", path);
-      setOpenedPath(path);
-      setStatus({ tone: "info", text: `Opened ${path}` });
-      setRecents(updated);
-    } catch (error) {
-      const appError = toAppError(error);
-      setStatus({ tone: "error", text: `${appError.code}: ${appError.message}` });
-    }
-  }, []);
-
-  const saveFile = useCallback(async (): Promise<void> => {
-    try {
-      const target = await pickSaveFile("Untitled.stackits");
-      if (target === null) return;
-      console.info("[stackits] save", target.path, target.overwrote ? "(overwrote)" : "(new)");
-      setStatus({ tone: "info", text: `Would save to ${target.path}` });
-    } catch (error) {
-      const appError = toAppError(error);
-      setStatus({ tone: "error", text: `${appError.code}: ${appError.message}` });
-    }
-  }, []);
-
-  useEffect(() => {
-    void refreshRecents();
-  }, [refreshRecents]);
-
-  useEffect(() => {
-    let unsubscribe: (() => void) | null = null;
-    let cancelled = false;
-
-    void (async (): Promise<void> => {
-      const listener = await onMenuEvent((payload: MenuEventPayload) => {
-        switch (payload.action) {
-          case "open":
-            void openFile();
-            break;
-          case "open-recent":
-            if (payload.path !== undefined) void openRecent(payload.path);
-            break;
-          case "save":
-          case "save-as":
-            void saveFile();
-            break;
-          case "undo":
-          case "redo":
-          case "zoom-in":
-          case "zoom-out":
-          case "zoom-fit":
-            setStatus({ tone: "info", text: `Menu: ${payload.action} (editor arrives in M1)` });
-            break;
-          case "about":
-            setStatus({ tone: "info", text: "Stackits 0.1.0 — offline SVG editor for figures" });
-            break;
-        }
-        console.info("[stackits] menu", payload.id);
-      });
-      if (cancelled) {
-        listener();
-        return;
-      }
-      unsubscribe = listener;
-    })();
-
-    return () => {
-      cancelled = true;
-      unsubscribe?.();
-    };
-  }, [openFile, openRecent, saveFile]);
+  const stores = useStores();
 
   return (
-    <main className="shell">
-      <header className="shell__bar">
-        <span className="shell__title">Stackits</span>
-        <button type="button" onClick={() => void openFile()}>
-          Open
-        </button>
-        <button type="button" onClick={() => void saveFile()}>
-          Save
-        </button>
-        <button type="button" onClick={() => void refreshRecents()}>
-          Refresh recents
-        </button>
-      </header>
-
-      <section className="shell__body">
-        <div id={CANVAS_HOST_ID} className="shell__canvas" aria-label="Canvas host">
-          <p className="shell__hint">
-            Canvas host — {session.document.canvas.width}×{session.document.canvas.height} units
-          </p>
-        </div>
-
-        <aside className="shell__side">
-          <h2>Recent</h2>
-          {recents.length === 0 ? (
-            <p className="shell__muted">No recent files</p>
-          ) : (
-            <ul>
-              {recents.map((entry) => (
-                <li key={entry.path}>
-                  <button
-                    type="button"
-                    onClick={() => void openRecent(entry.path)}
-                    title={entry.path}
-                  >
-                    {entry.name}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {openedPath === null ? null : (
-            <>
-              <h2>Current</h2>
-              <p className="shell__path">{openedPath}</p>
-            </>
-          )}
-        </aside>
-      </section>
-
-      <footer className={`shell__status shell__status--${status.tone}`}>{status.text}</footer>
-    </main>
+    <EditorStoresProvider stores={stores}>
+      <WebThemeProvider>
+        <AppShell rightPanelExtra={<DebugPanel />} />
+      </WebThemeProvider>
+    </EditorStoresProvider>
   );
 }
 ```
@@ -2497,21 +2496,54 @@ export function App(): ReactElement {
 
 ```css
 /*
- * Placeholder shell styles (S0-2.1).
+ * Shell styles (S0-3.1).
  *
- * No design system yet: S0-3.1 brings the three-pane layout, the real toolbar and the dark mode
- * tokens. What is here exists so the window is legible and the flex layout can be eyeballed — a
- * canvas host that collapses to zero height would make the AC1 "empty window opens" check useless.
+ * ## One input for theming
+ *
+ * `WebThemeProvider` resolves the preference (light / dark / system) in JS and writes the *resolved*
+ * value to `data-theme` on `<html>`. So the rules below key off `[data-theme="dark"]` and nothing else;
+ * there is deliberately no `@media (prefers-color-scheme: dark)` block in this file. A media query and
+ * an explicit user choice are two sources for one value, and CSS cannot rank them -- which is how
+ * "I picked light" ends up looking dark on a dark desktop.
+ *
+ * The pre-React state (before the provider's first effect) is the `:root` block, i.e. light. A single
+ * frame of light before a dark preference applies is not worth a synchronous head script.
+ *
+ * ## Why the pane row is a grid
+ *
+ * The splitter owns two pixel columns and the canvas claims the rest via `minmax(0, 1fr)`. With flex
+ * the canvas host would need an explicit `flex-basis` and would still be able to overflow the window
+ * when both panes are at their maximum; a grid column with `minmax(0, ...)` cannot.
  */
 
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
+
   --bg: #f6f7f9;
   --panel: #ffffff;
+  --panel-alt: #fbfcfd;
   --ink: #1c2430;
   --muted: #6b7684;
   --line: #d8dde4;
   --accent: #244a7a;
+  --danger: #b3261e;
+  --splitter: #e6e9ee;
+  --splitter-active: #9fb4cd;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #14181d;
+  --panel: #1c2229;
+  --panel-alt: #191f25;
+  --ink: #e6eaef;
+  --muted: #98a2ae;
+  --line: #2b333c;
+  --accent: #6f9ad0;
+  --danger: #ff8a80;
+  --splitter: #262e37;
+  --splitter-active: #4d6a8c;
 }
 
 * {
@@ -2519,9 +2551,10 @@ export function App(): ReactElement {
 }
 
 html,
-body {
-  margin: 0;
+body,
+#app {
   height: 100%;
+  margin: 0;
 }
 
 body {
@@ -2533,23 +2566,26 @@ body {
     "Segoe UI",
     sans-serif;
   font-size: 13px;
-}
-
-#app,
-.shell {
-  height: 100%;
+  /* The shell is the only scroll container in the app; the window itself never scrolls. */
+  overflow: hidden;
 }
 
 .shell {
   display: flex;
   flex-direction: column;
+  height: 100%;
+  background: var(--bg);
+  color: var(--ink);
 }
+
+/* ---- top bar ------------------------------------------------------------------------------ */
 
 .shell__bar {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
+  flex: 0 0 auto;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
 }
@@ -2557,110 +2593,242 @@ body {
 .shell__title {
   font-weight: 600;
   letter-spacing: 0.02em;
-  margin-right: 8px;
 }
 
-.shell__bar button,
-.shell__side button {
+.shell__doc {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 40ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.shell__dirty {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.shell__bar-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.shell__theme {
+  margin-left: auto;
+}
+
+button {
   font: inherit;
   color: inherit;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 4px;
-  padding: 4px 10px;
+  padding: 3px 9px;
   cursor: pointer;
 }
 
-.shell__bar button:hover,
-.shell__side button:hover {
+button:hover:not(:disabled) {
   border-color: var(--accent);
+  color: var(--accent);
 }
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ---- three-pane row ---------------------------------------------------------------------- */
 
 .shell__body {
-  display: flex;
-  flex: 1;
+  display: grid;
+  /* Overridden inline from the store: `<left>px 5px minmax(0,1fr) 5px <right>px`. */
+  grid-template-columns: 240px 5px minmax(0, 1fr) 5px 300px;
+  flex: 1 1 auto;
   min-height: 0;
+  /*
+   * No `overflow: hidden` here: the splitters are 5px wide and a focus ring on them would be clipped.
+   * The panes below clip their own content instead.
+   */
 }
 
-.shell__canvas {
-  flex: 1;
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--panel);
+}
+
+.pane--left {
+  border-right: 1px solid var(--line);
+}
+
+.pane--right {
+  border-left: 1px solid var(--line);
+  overflow-y: auto;
+}
+
+.pane--canvas {
+  background: var(--bg);
+  padding: 12px;
+}
+
+.pane__title {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-alt);
+}
+
+.pane__hint {
+  margin: 10px 12px;
+  color: var(--muted);
+}
+
+.canvas-host {
+  flex: 1 1 auto;
   display: grid;
   place-items: center;
-  margin: 16px;
+  min-height: 0;
   border: 1px dashed var(--line);
   border-radius: 6px;
   background: var(--panel);
 }
 
-.shell__hint,
-.shell__muted {
-  color: var(--muted);
+/* ---- splitter ---------------------------------------------------------------------------- */
+
+.splitter {
+  position: relative;
+  cursor: col-resize;
+  background: var(--splitter);
+  /* A 5px target is thin; the hit area is widened with a pseudo-element rather than by growing the
+     column, which would show as a visible gap. */
+  touch-action: none;
+  user-select: none;
 }
 
-.shell__side {
-  width: 320px;
-  padding: 12px 16px;
-  border-left: 1px solid var(--line);
-  background: var(--panel);
-  overflow-y: auto;
+.splitter::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  right: -3px;
 }
 
-.shell__side h2 {
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--muted);
-  margin: 12px 0 6px;
+.splitter:hover,
+.splitter:focus-visible {
+  background: var(--splitter-active);
+  outline: none;
 }
 
-.shell__side ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.splitter:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* ---- status bar -------------------------------------------------------------------------- */
+
+.shell__status {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  padding: 4px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 11px;
 }
 
-.shell__side li button {
-  width: 100%;
-  text-align: left;
+.shell__sep {
+  opacity: 0.5;
+}
+
+.shell__path {
+  font-family: ui-monospace, "Cascadia Mono", monospace;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.shell__path {
-  font-family: ui-monospace, "Cascadia Mono", monospace;
-  font-size: 11px;
-  word-break: break-all;
-  margin: 0;
+.shell__warning {
+  color: var(--danger);
 }
 
-.shell__status {
-  padding: 6px 12px;
+/* ---- IPC debug strip (S0-2.2, living in the right pane) ---------------------------------- */
+
+.debug {
   border-top: 1px solid var(--line);
-  background: var(--panel);
+  background: var(--panel-alt);
+  padding: 8px 12px;
+  margin-top: 12px;
+}
+
+.debug__bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.debug__title {
+  margin: 0 6px 0 0;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
   color: var(--muted);
 }
 
-.shell__status--error {
-  color: #b3261e;
+.debug__bar button {
+  padding: 2px 8px;
+  font-size: 11px;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #14181d;
-    --panel: #1c2229;
-    --ink: #e6eaef;
-    --muted: #98a2ae;
-    --line: #2b333c;
-    --accent: #6f9ad0;
-  }
+.debug__muted {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
 
-  .shell__status--error {
-    color: #ff8a80;
-  }
+.debug__line {
+  margin: 8px 0 0;
+  font-size: 11px;
+}
+
+.debug__message {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.debug__value {
+  margin: 6px 0 0;
+  padding: 8px;
+  max-height: 20vh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+  font-family: ui-monospace, "Cascadia Mono", monospace;
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.debug__result--error .debug__line strong,
+.debug__result--error code {
+  color: var(--danger);
 }
 ```
 
@@ -2808,16 +2976,55 @@ export default defineConfig({
  *    derived from the Rust source because a code generator is a bigger machine than one file of
  *    literal types; the contract test in `apps/desktop/test/bridge.test.ts` is what keeps them
  *    aligned, and `contract_probe` is the runtime cross-check.
- * 3. **Turn a rejected invoke into a typed error.** Tauri rejects with whatever the command returned
- *    in `Err`, which for this crate is always the S0-1.3 `AppError` (rule 12). The frontend branches
- *    on `code` and never parses `message`.
+ * 3. **Turn a rejected invoke into a typed error.** Business calls now go through
+ *    `@stackits/services`'s `invokeCommand`, which normalises any rejection into an `AppIpcError`
+ *    with a stable `code` (rule 12). The frontend branches on `code` and never parses `message`.
+ *
+ * ## Position in the IPC stack (S0-2.2)
+ *
+ * This module is the *business* half of the frontend's IPC surface; `packages/services/src/ipc/`
+ * is the transport half:
+ *
+ * ```
+ * App.tsx / DebugPanel.tsx
+ *        │
+ *        ├── @stackits/ui (this file)      business commands: dialogs, recents, menus, probes
+ *        │        │
+ *        │        └── invokeCommand()  ──┐
+ *        │                              │
+ *        └── @stackits/services/ipc ─────┤  substrate commands: ping, echo, getAppInfo, logError
+ *                 │                     │
+ *                 └── IpcTransport ─────┘
+ *                          │  bound once, below, to @tauri-apps/api's invoke
+ *                          ▼
+ *              Rust: ipc::commands  /  crate::commands
+ * ```
+ *
+ * The transport binding lives here rather than in `@stackits/services` because the services
+ * package has to stay runnable in plain Node (see `ipc/invoke.ts`); the shell is the one module
+ * that knows which runtime it is loaded into.
  */
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import { probeHost } from "@stackits/desktop";
-import { ERROR_CODES, type AppError } from "@stackits/shared-types";
+import {
+  getAppInfo as getAppInfoFromHost,
+  invokeCommand,
+  setIpcTransport,
+  toAppIpcError,
+} from "@stackits/services";
+import { type AppError, type AppInfo } from "@stackits/shared-types";
+
+/**
+ * Bind the real runtime to the transport layer (S0-2.2).
+ *
+ * The services package deliberately does not import `@tauri-apps/api` (see `ipc/invoke.ts`), so the
+ * shell performs the one binding at import time. `invoke` is left unadapted: its signature already
+ * matches `IpcTransport`.
+ */
+setIpcTransport((command, args) => invoke<unknown>(command, args));
 
 /** Result of the "open" command. Mirrors `commands::PickedFile`. */
 export interface PickedFile {
@@ -2848,13 +3055,15 @@ export interface RecentFile {
   readonly name: string;
 }
 
-/** Static host information. Mirrors `commands::AppInfo`. */
-export interface AppInfo {
-  /** Product name. */
-  readonly name: string;
-  /** Semver from the app crate's Cargo.toml. */
-  readonly version: string;
-}
+/**
+ * Static host information.
+ *
+ * Re-exported from the contract rather than declared again: `get_app_info` answers with the
+ * `stackits_contracts::AppInfo` struct, whose only truth is the zod schema in
+ * `@stackits/shared-types/src/contracts/ipc.ts` (rule 11). A local interface here would be a second
+ * declaration of the same wire shape — and the one that drifts first.
+ */
+export type { AppInfo } from "@stackits/shared-types";
 
 /** Menu action names, matching `events::MenuActionName` on the Rust side. */
 export type MenuActionName =
@@ -2891,70 +3100,70 @@ export function isDesktopHost(): boolean {
  * Tauri rejects with the serialised error value, so in practice this is always an object with a
  * `code`. The check exists because a transport failure (a command that does not exist, a webview
  * crash) rejects with a string instead, and pretending otherwise would hide that class of bug.
+ *
+ * Since S0-2.2 the normalisation itself lives in `@stackits/services` (`toAppIpcError`), which is
+ * where every command call now routes. This wrapper keeps the narrower `AppError` result the rest
+ * of the shell already consumes, so callers are not forced to know whether an error came from the
+ * transport layer or from the host.
  */
 export function toAppError(error: unknown): AppError {
-  if (typeof error === "object" && error !== null && "code" in error && "message" in error) {
-    const candidate = error as { code: unknown; message: unknown; detail?: unknown };
-    if (typeof candidate.code === "string" && typeof candidate.message === "string") {
-      return {
-        code: candidate.code,
-        message: candidate.message,
-        ...(candidate.detail === undefined ? {} : { detail: candidate.detail }),
-      };
-    }
-  }
+  const normalised = toAppIpcError(error);
   return {
-    code: ERROR_CODES.IPC_INVALID_ARG,
-    message: typeof error === "string" ? error : "The host returned an unrecognised error",
+    code: normalised.code,
+    message: normalised.message,
+    ...(normalised.detail === undefined ? {} : { detail: normalised.detail }),
   };
 }
 
 /** Open the native file dialog. Resolves `null` in a plain browser. */
 export async function pickOpenFile(): Promise<PickedFile | null> {
   if (!isDesktopHost()) return null;
-  return invoke<PickedFile>("pick_open_file");
+  return invokeCommand<PickedFile>("pick_open_file");
 }
 
 /** Open the native save dialog. Resolves `null` in a plain browser. */
 export async function pickSaveFile(suggestedName?: string): Promise<SaveTarget | null> {
   if (!isDesktopHost()) return null;
-  return invoke<SaveTarget>("pick_save_file", suggestedName === undefined ? {} : { suggestedName });
+  return invokeCommand<SaveTarget>(
+    "pick_save_file",
+    suggestedName === undefined ? {} : { suggestedName },
+  );
 }
 
 /** Read the recent-file list. Resolves `[]` in a plain browser. */
 export async function listRecentFiles(): Promise<RecentFile[]> {
   if (!isDesktopHost()) return [];
-  return invoke<RecentFile[]>("list_recent_files");
+  return invokeCommand<RecentFile[]>("list_recent_files");
 }
 
 /** Add a path to the recent list. Resolves `[]` in a plain browser. */
 export async function pushRecentFile(path: string): Promise<RecentFile[]> {
   if (!isDesktopHost()) return [];
-  return invoke<RecentFile[]>("push_recent_file", { path });
+  return invokeCommand<RecentFile[]>("push_recent_file", { path });
 }
 
 /** Drop entries whose files are gone. Resolves `[]` in a plain browser. */
 export async function pruneRecentFiles(): Promise<RecentFile[]> {
   if (!isDesktopHost()) return [];
-  return invoke<RecentFile[]>("prune_recent_files");
+  return invokeCommand<RecentFile[]>("prune_recent_files");
 }
 
 /** Empty the recent list. No-op in a plain browser. */
 export async function clearRecentFiles(): Promise<void> {
   if (!isDesktopHost()) return;
-  await invoke<null>("clear_recent_files");
+  await invokeCommand<null>("clear_recent_files");
 }
 
 /** Story-named open dialog. Resolves `null` in a plain browser or on cancel. */
 export async function openSvgDialog(): Promise<string | null> {
   if (!isDesktopHost()) return null;
-  return invoke<string | null>("open_svg_dialog");
+  return invokeCommand<string | null>("open_svg_dialog");
 }
 
 /** Story-named save dialog. Resolves `null` in a plain browser or on cancel. */
 export async function saveStackitsDialog(suggestedName?: string): Promise<string | null> {
   if (!isDesktopHost()) return null;
-  return invoke<string | null>("save_stackits_dialog", {
+  return invokeCommand<string | null>("save_stackits_dialog", {
     suggestedName: suggestedName ?? null,
   });
 }
@@ -2962,19 +3171,19 @@ export async function saveStackitsDialog(suggestedName?: string): Promise<string
 /** Read recent files in the story's `Vec<RecentFile>` shape. */
 export async function getRecentFiles(): Promise<RecentFile[]> {
   if (!isDesktopHost()) return [];
-  return invoke<RecentFile[]>("get_recent_files");
+  return invokeCommand<RecentFile[]>("get_recent_files");
 }
 
 /** Add a path to the recent list; rejects with a stable `AppError` on failure. */
 export async function addRecentFile(path: string): Promise<void> {
   if (!isDesktopHost()) return;
-  await invoke<null>("add_recent_file", { path });
+  await invokeCommand<null>("add_recent_file", { path });
 }
 
 /** Static host metadata for Help > About. */
 export async function getAppInfo(): Promise<AppInfo | null> {
   if (!isDesktopHost()) return null;
-  return invoke<AppInfo>("get_app_info");
+  return getAppInfoFromHost();
 }
 
 /**
@@ -2994,6 +3203,23 @@ export async function onMenuEvent(
     handler(event.payload);
   });
 }
+
+/**
+ * Call the `stackits-geom` reachability probe (S0-1.4).
+ *
+ * Resolves `null` in a plain browser, matching every other command here: the shell must not have to
+ * ask whether a host exists before asking a question of it.
+ */
+export async function geomPing(): Promise<string | null> {
+  if (!isDesktopHost()) return null;
+  return invokeCommand<string>("geom_ping");
+}
+
+/** Call the `stackits-font` reachability probe (S0-1.4). Resolves `null` in a plain browser. */
+export async function fontPing(): Promise<string | null> {
+  if (!isDesktopHost()) return null;
+  return invokeCommand<string>("font_ping");
+}
 ```
 
 ### `apps/ui/src/index.ts`
@@ -3003,10 +3229,27 @@ export async function onMenuEvent(
  * @stackits/ui
  *
  * Composition root for the editor shell. The only package permitted to depend on all others.
+ *
+ * What lives here is framework-free: the boot path, the host bridge, and the layout/store/theme logic
+ * behind the React tree. The React components themselves live in `web/`, because this package is a
+ * NodeNext library with `lib: ["ES2023"]` and no JSX — a `.tsx` here would need the package's whole
+ * build story changed for one directory. The dependency direction is still one-way: `web/` imports
+ * `@stackits/ui`, never the reverse.
  */
 
 export * from "./boot.js";
 export * from "./tauri-bridge.js";
+
+export * from "./layout/metrics.js";
+export * from "./theme.js";
+export * from "./storage.js";
+
+export * from "./stores/app-store.js";
+export * from "./stores/document-store.js";
+export * from "./stores/history-store.js";
+export * from "./stores/editor-stores.js";
+
+export * from "./shortcuts/bindings.js";
 ```
 
 ## 6. 前后端契约对齐测试
@@ -3036,11 +3279,18 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { MENU_EVENT, toAppError, type MenuActionName } from "../src/tauri-bridge.js";
+import {
+  fontPing,
+  geomPing,
+  MENU_EVENT,
+  toAppError,
+  type MenuActionName,
+} from "../src/tauri-bridge.js";
 
 const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const EVENTS_RS = `${REPO_ROOT}apps/desktop/src-tauri/src/events.rs`;
 const COMMANDS_RS = `${REPO_ROOT}apps/desktop/src-tauri/src/commands.rs`;
+const IPC_COMMANDS_RS = `${REPO_ROOT}apps/desktop/src-tauri/src/ipc/commands.rs`;
 const LIB_RS = `${REPO_ROOT}apps/desktop/src-tauri/src/lib.rs`;
 const BRIDGE_TS = `${REPO_ROOT}apps/ui/src/tauri-bridge.ts`;
 
@@ -3102,12 +3352,22 @@ function registeredCommands(): string[] {
 /**
  * Extract the command names the bridge actually invokes.
  *
- * @returns The identifiers passed to `invoke`.
+ * Since S0-2.2 the bridge reaches the host two ways, and both count:
+ *
+ * * `invoke<T>("name")` — the raw Tauri call, now used only to bind the transport itself;
+ * * `invokeCommand<T>("name")` — the shell's business calls, which route through
+ *   `@stackits/services`'s transport.
+ *
+ * Matching only the first form would have found zero commands after the rewire and made the
+ * registration check pass vacuously — the exact failure 防错自检 D warns about. The `[^>]*` in each
+ * pattern is a single capture group (index 1) holding the command name.
+ *
+ * @returns The identifiers passed to either call form.
  */
 function invokedCommands(): string[] {
   const source = readText(BRIDGE_TS);
   const names: string[] = [];
-  const call = /invoke<[^>]*>\(\s*"([a-z0-9_]+)"/g;
+  const call = /(?:invokeCommand|invoke)<[^>]*>\(\s*"([a-z0-9_]+)"/g;
   for (const match of source.matchAll(call)) {
     const name = match[1];
     if (name !== undefined) names.push(name);
@@ -3149,12 +3409,16 @@ describe("command registration", () => {
     expect(missing).toEqual([]);
   });
 
-  it("declares each invoked command in commands.rs", () => {
-    const source = readText(COMMANDS_RS);
+  it("declares each invoked command in a Rust command module", () => {
+    // Business commands live in `commands.rs`; the S0-2.2 substrate commands live in
+    // `ipc/commands.rs`. Both are real modules of the same crate, so the check searches both
+    // rather than forcing the substrate commands into an unrelated file.
+    const sources = [readText(COMMANDS_RS), readText(IPC_COMMANDS_RS)];
     for (const name of invokedCommands()) {
       // Sync and async commands are both legal; what matters is the `pub fn` + name + `(` sequence.
       const declaration = new RegExp(`pub (?:async )?fn ${name}\\(`, "u");
-      expect(declaration.test(source), `${name} should be a #[tauri::command]`).toBe(true);
+      const found = sources.some((source) => declaration.test(source));
+      expect(found, `${name} should be a #[tauri::command]`).toBe(true);
     }
   });
 });
@@ -3197,6 +3461,16 @@ describe("toAppError", () => {
     expect(error.message).toBe("The host returned an unrecognised error");
   });
 });
+
+describe("crate probes (S0-1.4)", () => {
+  it("are inert outside a host rather than throwing", async () => {
+    // `invoke` is never reached when `probeHost()` says no, so the probes resolve `null` in a plain
+    // browser. Asserting that keeps the "every command has a non-host answer" rule honest for the
+    // two commands that return a bare string rather than a list.
+    expect(await geomPing()).toBeNull();
+    expect(await fontPing()).toBeNull();
+  });
+});
 ```
 
 ## 7. 工具链与 workspace 变更
@@ -3236,20 +3510,25 @@ resolver = "3"
 # unreadable wall of "requires rustc 1.92" instead of "this version is too new for you". With it,
 # cargo picks the newest version each dependency can actually compile under 1.87.0.
 members = [
+    "crates/contracts",
     "crates/parser",
     "crates/geom",
     "crates/font",
     "crates/license",
     "apps/desktop/src-tauri",
 ]
-# S0-2.1: `default-members` keeps the four reusable libraries as the *default* selection for bare
+# S0-2.1: `default-members` keeps the reusable libraries as the *default* selection for bare
 # `cargo test` / `cargo clippy` / `cargo build`. Adding the Tauri crate to `members` (above) puts it
 # in one lockfile and one target directory, but the app crate pulls in the whole webview tree, so a
 # routine `cargo test` on a library change must not compile it. `cargo metadata --no-deps` reports
-# these four under `workspace_default_members`. Note that an explicit `--workspace` selects *all*
+# these under `workspace_default_members`. Note that an explicit `--workspace` selects *all*
 # members and therefore still includes the app crate: that flag overrides `default-members` by
-# Cargo's design, and `cargo build --workspace` (AC5) is exactly the deliberate full-build path.
+# Cargo's design, and `cargo build --workspace` is exactly the deliberate full-build path.
+#
+# S0-1.4 grew the library selection from four to five: `stackits-contracts` joined `members` and
+# `default-members`, because it is now the bottom of the crate graph that the other four build on.
 default-members = [
+    "crates/contracts",
     "crates/parser",
     "crates/geom",
     "crates/font",
@@ -3260,7 +3539,7 @@ default-members = [
 # `target/` directory shared by every crate, and `cargo clippy --workspace` covering the app crate
 # too. It is an *application* crate under `apps/`, not a library under `crates/` - the split is what
 # keeps "four reusable libraries" readable at a glance. See ADR 0001, "Workspace membership".
-
+#
 # The app crate is only buildable with the Tauri CLI's environment present; it still compiles as a
 # plain crate, which is what `cargo build --workspace` exercises here.
 exclude = []
@@ -3273,18 +3552,37 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [workspace.dependencies]
+# S0-1.4: the bottom of the crate graph. Everything below depends on it, so it is declared first.
+stackits-contracts = { path = "crates/contracts" }
 stackits-geom = { path = "crates/geom" }
 stackits-parser = { path = "crates/parser" }
-# Only the dependencies a sibling crate actually consumes live here. `stackits-font` and
-# `stackits-license` are intentionally absent: nothing depends on them yet, and cargo warns about
-# every unused workspace dependency. `stackits-parser` joined in S0-2.1, when the Tauri host started
-# reusing the contract types.
+stackits-font = { path = "crates/font" }
+# Only the dependencies a sibling crate actually consumes live here. `stackits-license` is
+# intentionally absent: nothing depends on it yet, and cargo warns about every unused workspace
+# dependency. `stackits-parser` joined in S0-2.1, when the Tauri host started reusing the contract
+# types - and S0-1.4 moved those shared types down into `stackits-contracts`. `stackits-font`
+# joined in S0-1.4, when the desktop crate started calling it from the `font_ping` probe; the
+# `geom_ping` probe is why `stackits-geom` is reachable from the app crate too.
+# S0-1.1: quick-xml backs the streaming SVG parser in `stackits-parser`.
 quick-xml = "0.42"
+# S0-1.4 geometry: kurbo is Apache-2.0 OR MIT and carries the affine/rect/point maths that
+# `stackits-geom` exposes under project-owned types.
+kurbo = "0.13.1"
+# S0-1.4 font metrics: allsorts is Apache-2.0 (architecture rule 10 permits it; the story records
+# the rationale). Default features pull `flate2` with its C zlib backend, which would need a C
+# toolchain on every build host; `flate2_rust` selects the pure-Rust backend instead.
+allsorts = { version = "0.17.0", default-features = false, features = ["flate2_rust"] }
 # serde/serde_json came with S0-1.3: serde derives power the cross-language contract structs and
 # serde_json drives the bidirectional fixture tests. Both are MIT or Apache-2.0 licensed, so
 # architecture rule 10 (no paid production dependency) still holds.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# S0-2.2: `tracing` is the structured event API the Rust half of the log file is written through.
+# MIT (rule 10). Only the facade is needed: `logging.rs` implements `tracing::Subscriber` directly,
+# so `tracing-subscriber` and `tracing-appender` are deliberately *not* dependencies - see that
+# module's docs for why.
+# `tracing` facade, MIT. 0.1 is the whole publishing line, so a caret range cannot cross a break.
+tracing = "0.1"
 # --- S0-2.1: the Tauri host -------------------------------------------------------------------
 # Pinned to 2.11.x, not the 2.13.x that `"2"` would resolve to today. tauri 2.12+ raises its MSRV
 # to 1.92, and this workspace pins 1.87.0 in `rust-toolchain.toml`. The whole point of a pinned
@@ -3405,12 +3703,16 @@ panic = "abort"
     "@stackits/shared-types": "workspace:*",
     "@tauri-apps/api": "^2.13.0",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.14",
     "@types/react": "^18.3.32",
     "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "^5.2.0",
+    "jsdom": "^27.4.0",
     "vite": "^8.4.1"
   }
 }
@@ -3626,6 +3928,9 @@ desktop.ini
 *.log
 npm-debug.log*
 pnpm-debug.log*
+
+# Scratch files used to pass a multi-line commit message to `git commit -F`
+.git-msg*.txt
 ```
 
 ### `.prettierignore`
@@ -3823,6 +4128,56 @@ Keeping it under `apps/` keeps that asymmetry readable from the directory listin
   the frozen policy tables have exactly one definition (architecture rules 11 and 12).
 - Adding a sixth member later (for example a CLI) requires no new decision — it is the same rule
   applied again: a member if it shares the dependency graph, under `apps/` if it is an application.
+
+## Workspace membership, second amendment (S0-1.4)
+
+S0-2.1 left the note above: a sixth _library_ member would be “the same rule applied again”. S0-1.4
+is that case, and it changed one thing the note did not anticipate.
+
+**Before (S0-2.1):** five members (`contracts` did not exist) — `crates/parser`, `crates/geom`,
+`crates/font`, `crates/license`, `apps/desktop/src-tauri`; `default-members` held the four
+libraries.
+
+**After (S0-1.4):** six members — the same five plus `crates/contracts`; `default-members` holds
+five libraries.
+
+### Why `contracts` is a library at the _bottom_ of the graph
+
+The alternative was to leave `AppError`, `Encoding`, `IpcRequest`/`IpcResponse` and the error-code
+constants in `stackits-parser` and have `geom`/`font` depend on the parser. That is backwards: an
+IPC envelope has nothing to do with XML, and a geometry crate that links a streaming XML parser so
+it can return an error object is a dependency nobody would defend in review. Pulling the shared
+types down into a crate with no opinion about XML is the smaller graph and the honest one.
+
+The split is _partial_ on purpose: the parse-domain payloads (`FlatAst`, `FlatNode`, `Diagnostic`,
+`ParseOptions`, `ParseStats`, `SecurityReport`, `StrippedItem`) stay in `stackits-parser`, because
+they describe a parse result and only the parser can produce one. See ADR 0005 for that line and for
+the M1 trigger that would move more of it.
+
+### Why the `stackits_parser::` paths still resolve
+
+S0-2.1's host code imports `stackits_parser::contracts::AppError` and
+`stackits_parser::error_codes`. Moving the definitions without a forwarding layer would have forced
+a single commit that touches every call site — and a partially-applied move of a _contract_ is
+worse than either endpoint, because the two halves would disagree at runtime instead of at compile
+time.
+
+So `crates/parser/src/contracts.rs` re-exports the moved items and
+`crates/parser/src/lib.rs` re-exports the error-code module. Both are transitional: the doc
+comments say so, and `crates/parser/tests/contract_path_compat.rs` enforces that the re-export is a
+re-export (type identity, not a look-alike wrapper). The paths can be deleted in M1 once every call
+site has been repointed; until then they are the migration, not a second definition.
+
+### Consequences
+
+- `default-members` grew from four to five, so a bare `cargo test` now also runs the contract crate
+  — which is correct: it has tests, and they are the cheapest ones in the workspace.
+- The dependency graph gained one edge per library crate (`→ stackits-contracts`) and lost the
+  _implied_ edge from `geom`/`font` to `stackits-parser` that the rejected option would have
+  created. Net: fewer, narrower edges.
+- `apps/desktop` gained `stackits-geom` and `stackits-font` as dependencies for the S0-1.4 probes.
+  Those probes are the only reason the edges exist, and they are what makes the two skeleton crates
+  more than dead code: `geom_ping` / `font_ping` are reachable from the webview, proven by test.
 ```
 
 ### `docs/adr/0003-namespace-localname.md`
@@ -3986,7 +4341,7 @@ Rust is a hard requirement even for front-end-only work: `pnpm verify` does not 
 
 `rust-toolchain.toml` pins the channel to `1.87.0`, so rustup switches toolchains automatically
 inside this checkout (`rustup show active-toolchain` prints
-`... (overridden by 'D:\DSH\Stackits\rust-toolchain.toml')`). Do not "fix" a build by running
+`... (overridden by rust-toolchain.toml)`. Do not "fix" a build by running
 `cargo +stable`; the pin exists because Tauri 2.11's tree is not buildable on every rustc.
 
 ### Line endings
@@ -4128,17 +4483,18 @@ non-visual path (parse it, count nodes) and keep browser checks to the small fil
 
 ## 8. Troubleshooting
 
-| Symptom                                                       | Cause and fix                                                                                                                                                                                     |
-| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cargo` cannot reach the registry, `git`/`npm` work           | Dead local or `git config` proxy. Fix in `~/.cargo/config.toml` or `NO_PROXY` — **not** in the repo. See [section 3](#3-cargo-and-the-network).                                                   |
-| Every file shows as modified after cloning                    | `core.autocrlf=true` with a checkout predating `.gitattributes`; re-checkout (`git rm --cached -r . && git reset --hard`).                                                                        |
-| `pnpm format:check` fails on `__fixtures__` or a story bundle | Those paths are excluded in `.prettierignore`; if the exclusion was lost, `pnpm test` and the bundle script regenerate them anyway.                                                               |
-| `depcheck:arch` says a package produced no modules            | The package's `src/index.ts` is missing or the build has not run. The checker fails rather than passing vacuously.                                                                                |
-| `pnpm -r build` fails on an import that `pnpm test` accepts   | Vitest aliases resolve to `src/`, the build resolves through project references. The import is undeclared — add it to `package.json`.                                                             |
-| Rust tests fail with `unknown field` on a contract fixture    | A field was renamed on one side of the TS/Rust contract. Regenerate fixtures only after deciding which side is correct.                                                                           |
-| `tauri` needs `rustc 1.92` but the pin says 1.87              | A dependency resolved past its MSRV (usually after a `Cargo.lock` reset). Keep the `2.11`-series pins in `[workspace.dependencies]`, or bump `channel` and `rust-version` together in one commit. |
-| `tauri dev` opens a blank window                              | `frontendDist` (`../../ui/dist/web`) is missing: run `pnpm --filter @stackits/ui build:web`. In dev the `beforeDevCommand` starts Vite on port 5183 instead.                                      |
-| Native menu does nothing                                      | The menu is built in Rust and clicks are emitted as `stackits://menu`; a frontend that never calls `onMenuEvent` looks "broken". See [section 9](#9-desktop-shell-tauri-2).                       |
+| Symptom                                                       | Cause and fix                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `cargo` cannot reach the registry, `git`/`npm` work           | Dead local or `git config` proxy. Fix in `~/.cargo/config.toml` or `NO_PROXY` — **not** in the repo. See [section 3](#3-cargo-and-the-network).                                                                                                                                                                                                                                                                                                                                                                                |
+| Every file shows as modified after cloning                    | `core.autocrlf=true` with a checkout predating `.gitattributes`; re-checkout (`git rm --cached -r . && git reset --hard`).                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `pnpm format:check` fails on `__fixtures__` or a story bundle | Those paths are excluded in `.prettierignore`; if the exclusion was lost, `pnpm test` and the bundle script regenerate them anyway.                                                                                                                                                                                                                                                                                                                                                                                            |
+| `depcheck:arch` says a package produced no modules            | The package's `src/index.ts` is missing or the build has not run. The checker fails rather than passing vacuously.                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `pnpm -r build` fails on an import that `pnpm test` accepts   | Vitest aliases resolve to `src/`, the build resolves through project references. The import is undeclared — add it to `package.json`.                                                                                                                                                                                                                                                                                                                                                                                          |
+| Rust tests fail with `unknown field` on a contract fixture    | A field was renamed on one side of the TS/Rust contract. Regenerate fixtures only after deciding which side is correct.                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `tauri` needs `rustc 1.92` but the pin says 1.87              | A dependency resolved past its MSRV (usually after a `Cargo.lock` reset). Keep the `2.11`-series pins in `[workspace.dependencies]`, or bump `channel` and `rust-version` together in one commit.                                                                                                                                                                                                                                                                                                                              |
+| `tauri dev` opens a blank window                              | `frontendDist` (`../../ui/dist/web`) is missing: run `pnpm --filter @stackits/ui build:web`. In dev the `beforeDevCommand` starts Vite on port 5183 instead.                                                                                                                                                                                                                                                                                                                                                                   |
+| Native menu does nothing                                      | The menu is built in Rust and clicks are emitted as `stackits://menu`; a frontend that never calls `onMenuEvent` looks "broken". See [section 9](#9-desktop-shell-tauri-2).                                                                                                                                                                                                                                                                                                                                                    |
+| `cargo test` dies with `0xC0000139` before any test runs      | `STATUS_ENTRYPOINT_NOT_FOUND` on `TaskDialogIndirect`: `tauri` needs the Common-Controls **v6** assembly, which Windows activates only for an executable carrying a matching manifest, and `rustc` embeds that manifest into the app binary but not into `target/debug/deps/*.exe`. `apps/desktop/src-tauri/build.rs` now passes `cargo:rustc-link-arg-tests=/MANIFESTINPUT:tests/test-manifest.xml`. If you add a crate that also links `TaskDialogIndirect` and its tests fail the same way, copy that build-script snippet. |
 
 ## 9. Desktop shell (Tauri 2)
 
@@ -4188,6 +4544,20 @@ talks to it through the `RecentPersistence` trait, so production uses the plugin
 `MemoryStore` — no filesystem I/O in unit tests. Both are per-user, outside the repository. On the
 Rust side, `cargo test -p stackits-desktop` covers menu ids, recent-list ordering, path validation,
 store round-trips, and the `tauri.conf.json` window geometry.
+
+## Windows 文件写入注意
+
+PowerShell 的 Set-Content / Out-File 写 UTF-8 默认带 BOM 或破坏换行，会损坏源文件（S0-2.2 实际踩坑）。
+
+正确做法（任选一）：
+
+- PowerShell：`[System.IO.File]::WriteAllText($path, $content, [System.Text.UTF8Encoding]::new($false))`
+- Node：`fs.writeFileSync(path, content, 'utf8')`
+- Python：`Path(path).write_text(content, encoding='utf-8', newline='\n')`
+
+禁止：`Set-Content -Encoding UTF8`（PS5 带 BOM）、`Out-File`（默认编码不可靠）。
+
+`.editorconfig` 已强制 charset=utf-8、end_of_line=lf，编辑器兜底，但脚本写入仍需遵守上述规则。
 ```
 
 ## 9. 仅列出、不展开的文件

@@ -31,7 +31,7 @@ Rust is a hard requirement even for front-end-only work: `pnpm verify` does not 
 
 `rust-toolchain.toml` pins the channel to `1.87.0`, so rustup switches toolchains automatically
 inside this checkout (`rustup show active-toolchain` prints
-`... (overridden by 'D:\DSH\Stackits\rust-toolchain.toml')`). Do not "fix" a build by running
+`... (overridden by rust-toolchain.toml)`. Do not "fix" a build by running
 `cargo +stable`; the pin exists because Tauri 2.11's tree is not buildable on every rustc.
 
 ### Line endings
@@ -234,3 +234,17 @@ talks to it through the `RecentPersistence` trait, so production uses the plugin
 `MemoryStore` — no filesystem I/O in unit tests. Both are per-user, outside the repository. On the
 Rust side, `cargo test -p stackits-desktop` covers menu ids, recent-list ordering, path validation,
 store round-trips, and the `tauri.conf.json` window geometry.
+
+## Windows 文件写入注意
+
+PowerShell 的 Set-Content / Out-File 写 UTF-8 默认带 BOM 或破坏换行，会损坏源文件（S0-2.2 实际踩坑）。
+
+正确做法（任选一）：
+
+- PowerShell：`[System.IO.File]::WriteAllText($path, $content, [System.Text.UTF8Encoding]::new($false))`
+- Node：`fs.writeFileSync(path, content, 'utf8')`
+- Python：`Path(path).write_text(content, encoding='utf-8', newline='\n')`
+
+禁止：`Set-Content -Encoding UTF8`（PS5 带 BOM）、`Out-File`（默认编码不可靠）。
+
+`.editorconfig` 已强制 charset=utf-8、end_of_line=lf，编辑器兜底，但脚本写入仍需遵守上述规则。
