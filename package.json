@@ -23,6 +23,7 @@
     "bench": "node benchmarks/runner/cli.mjs all",
     "bench:gen": "node benchmarks/files/generate.mjs && node benchmarks/files/count-nodes.mjs --check && node benchmarks/runner/cli.mjs gen",
     "bench:parse": "node benchmarks/runner/cli.mjs parse",
+    "bench:parse:native": "cargo bench -p stackits-parser --bench parse-svg-bench",
     "bench:render": "node benchmarks/runner/cli.mjs render",
     "bench:gate": "node benchmarks/runner/cli.mjs gate",
     "depcheck:arch": "node scripts/depcheck-arch.mjs",
@@ -35,6 +36,7 @@
     "bundle:story:s0-7-1": "node scripts/bundle-story-s0-7-1.mjs",
     "bundle:story:s0-1-4": "node scripts/bundle-story-s0-1-4.mjs",
     "bundle:story:s0-3-1": "node scripts/bundle-story-s0-3-1.mjs",
+    "bundle:story:s0-6-1": "node scripts/bundle-story-s0-6-1.mjs",
     "typecheck:web": "pnpm --filter @stackits/ui typecheck:web"
   },
   "devDependencies": {

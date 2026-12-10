@@ -13,6 +13,10 @@
 
 /// The XML document is not well-formed.
 pub const PARSE_INVALID_XML: &str = "PARSE_INVALID_XML";
+/// The source contains no document element at all (empty or whitespace-only input).
+pub const PARSE_EMPTY_INPUT: &str = "PARSE_EMPTY_INPUT";
+/// The document element is not `<svg>`.
+pub const PARSE_NOT_SVG: &str = "PARSE_NOT_SVG";
 /// A `<use>` chain contains a cycle.
 pub const PARSE_USE_CYCLE: &str = "PARSE_USE_CYCLE";
 /// The parsed node count exceeds `ParseOptions::max_nodes`.

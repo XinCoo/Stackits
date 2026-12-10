@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Canonical error codes shared by TypeScript and Rust (S0-1.3).
  *
  * This table is the TS half of the mirror; `crates/contracts/src/error_codes.rs` is the Rust
@@ -17,6 +17,8 @@
 
 export const ERROR_CODES = {
   PARSE_INVALID_XML: "PARSE_INVALID_XML",
+  PARSE_EMPTY_INPUT: "PARSE_EMPTY_INPUT",
+  PARSE_NOT_SVG: "PARSE_NOT_SVG",
   PARSE_USE_CYCLE: "PARSE_USE_CYCLE",
   PARSE_TOO_LARGE: "PARSE_TOO_LARGE",
   PROJECT_INTEGRITY: "PROJECT_INTEGRITY",

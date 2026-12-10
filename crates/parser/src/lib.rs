@@ -1,16 +1,18 @@
 //! Streaming SVG parsing for Stackits.
+//! Architecture rule 8: parsing a 50 MB / 200k-node file must never block the UI thread. The crate
+//! therefore exposes **two** paths, both intended to run off the UI thread (a Tauri command/worker):
 //!
-//! Architecture rule 8: parsing a 50 MB / 200k-node file must never block the UI thread. This crate
-//! is therefore pull-based — the host asks for the next [`crate::ParseEvent`] batch, and the JS side
-//! consumes batches from a worker. There is no API here that returns a fully materialised document,
-//! because that shape is exactly what would stall the frame loop.
+//! - [`SvgStream`] is pull-based — the host asks for the next [`ElementFrame`] batch and the JS side
+//!   consumes batches from a worker. This is the importer dialog's policy pre-flight.
+//! - [`stream::parse_svg_bytes`] materialises the flattened document-model tree ([`contracts::FlatAst`]) once,
+//!   for the document-model import and for benchmarking (B1–B5). It stays off the frame loop.
 //!
 //! Architecture rule 6 is enforced here rather than in the UI: the security policy is evaluated
 //! while the stream is still open, so a hostile file is rejected before any node reaches the
 //! document model. Every rejection is a structured [`Violation`], not a string, so the UI can
 //! explain precisely what was refused.
-//! Scope of this story: element/attribute streaming, viewBox extraction, and the policy gate. Path
-//! data parsing and node materialisation land with the import story.
+//! Scope of the original story: element/attribute streaming, viewBox extraction, and the policy gate.
+//! Path data parsing and node materialisation land with the import story.
 //!
 //! S0-1.3 adds the cross-language contract layer: [`contracts`] holds the serde mirrors of the
 //! TypeScript zod schemas. S0-1.4 split that layer: the parse-domain types stayed in [`contracts`],
@@ -19,6 +21,15 @@
 //! re-exported from here so existing paths keep resolving; see `docs/adr/0005-contracts-layering.md`.
 
 pub mod contracts;
+
+/// Typed classification layer over the flattened AST (S0-6.1).
+pub mod flat_ast;
+
+/// Event-driven SVG → FlatAst parser (S0-6.1).
+pub mod stream;
+
+/// Parse SVG bytes into a flattened AST using the default parse options.
+pub use stream::parse_svg_bytes;
 
 /// Canonical error codes, re-exported from `stackits-contracts`.
 ///
@@ -549,7 +560,17 @@ mod tests {
             depth: 1,
         };
         assert_eq!(frame.name, "rect");
+        assert_eq!(frame.name, "rect");
         assert_eq!(frame.attribute("href"), Some("#a"));
+        // 防错自检 C: distinguish a missing key from a present key with an empty value.
+        assert_eq!(frame.attribute("missing"), None);
+        let empty = ElementFrame {
+            name: "rect".to_string(),
+            attributes: vec![("width".to_string(), String::new())],
+            depth: 1,
+        };
+        assert_eq!(empty.attribute("width"), Some(""));
+        assert_eq!(empty.attribute("height"), None);
     }
 
     #[test]
@@ -636,6 +657,10 @@ mod tests {
         assert_eq!(parse_length("0"), None);
         assert_eq!(parse_length("-5"), None);
         assert_eq!(parse_length("auto"), None);
+        // 防错自检 C: an empty value must not be assumed to parse as Some, and the unit must be
+        // matched case-insensitively ("10PX" is 10 px, not an invalid unit).
+        assert_eq!(parse_length(""), None);
+        assert_eq!(parse_length("10PX"), Some(10.0));
     }
 
     #[test]

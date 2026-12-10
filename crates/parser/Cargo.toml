@@ -7,6 +7,12 @@ license.workspace = true
 publish.workspace = true
 description = "Streaming SVG parser and security policy for Stackits (quick-xml, non-blocking)"
 
+# S0-6.1: a small CLI that parses one SVG file and prints node statistics. It exists so the
+# benchmark fixtures can be validated outside a Tauri session.
+[[bin]]
+name = "parse-bench"
+path = "src/cli.rs"
+
 [dependencies]
 stackits-contracts = { workspace = true }
 stackits-geom = { workspace = true }
@@ -16,5 +22,14 @@ quick-xml = { workspace = true }
 # stackits-contracts, which owns its own copy of these two dependencies.
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+# S0-6.1: Criterion gives statistically meaningful parse timings. Apache-2.0 OR MIT (rule 10),
+# rust-version 1.86 <= our pinned 1.87.0, and resolver = "3" keeps it that way.
+criterion = "0.8"
+
+[[bench]]
+name = "parse-svg-bench"
+harness = false
 [lints]
 workspace = true
