@@ -36,15 +36,16 @@
 12. 跨语言错误只用稳定错误码；禁止前端解析message。
 13. 新增跨语言边界必须有契约测试与性能证据；单语言能达标则不混合。
 
-【防错自检 A–H（每个Story必须逐条核对，不涉及也写"不涉及"及依据）】
+【防错自检 A–I（每个Story必须逐条核对，不涉及也写"不涉及"及依据）】
 A. 属性/键名大小写：SVG属性是驼峰（viewBox/foreignObject/preserveAspectRatio）。凡读写SVG属性，必须用原始大小写，并写单测验证。
 B. 命名空间属性：xlink:href、xml:space 等带前缀属性不能当普通属性；当前M0已归一化为local name（ADR 0003），新代码若引入前缀区分须同步更新ADR与测试。
 C. 属性取值：缺失/空值/非法单位必须显式测试，不能假设返回Some。
 D. 正则捕获组：任何用正则做校验/提取的脚本，捕获组索引必须与分组数对齐，写测试防"两边都空所以通过"。
 E. CLI参数解析：--key=value 与 --key value 都支持；未知参数、缺失值、空值一律抛错，禁止静默吞值。
 F. Windows测试二进制与系统DLL：crate依赖tauri/windows原生功能时，cargo test的test binary不继承tauri_build注入的side-by-side manifest，可能STATUS_ENTRYPOINT_NOT_FOUND（0xC0000139）。若test目标链接tauri，必须在build.rs用cargo:rustc-link-arg-tests注入manifest，并写一条调用Windows API的测试证明加载成功。参考S0-1.4的build.rs + tests/test-manifest.xml。
-G. Windows文本写入：PowerShell的Set-Content/Out-File写UTF-8默认带BOM或破坏换行。写源文件一律用[System.IO.File]::WriteAllText带UTF8Encoding(false)，或用Node/Python。.editorconfig强制charset=utf-8、end_of_line=lf兜底。
+G. Windows文本写入（含 commit message）：PowerShell的Set-Content/Out-File写UTF-8默认带BOM或破坏换行。写源文件、commit message 一律用[System.IO.File]::WriteAllText带UTF8Encoding(false)，或用Node/Python/git直接编辑。.editorconfig强制charset=utf-8、end_of_line=lf兜底。已发生案例：S0-4.1a 首次 commit message 经 Out-File -Encoding utf8 写入带 BOM（`﻿feat(...)`），amend 修正。
 H. AppError vs Diagnostic：函数失败用Result<T, AppError>；文档内容问题用Diagnostic收集在FlatAst.diagnostics。两者不可混用——Story写"返回Diagnostic"但函数签名是Result时，以函数签名为准并在自检表记录。
+I. JSDoc块必须闭合：未闭合的 `/* ... */` 会把后续字段吞进注释，tsc -b 对 src 自身的项目不报（或静默吞字段），下游测试才炸出误导性错误。凡新增/修改 JSDoc 块，`pnpm typecheck:test` 是必跑门禁，不跑等于没改。
 
 【冲突裁决规则】
 - 当Story提示词与ADR冲突时，以ADR为准，在自检表记录"Story原文X，按ADR改为Y，理由Z"。AI不应盲从Story措辞。
@@ -99,6 +100,7 @@ H. AppError vs Diagnostic：函数失败用Result<T, AppError>；文档内容问
 | S0-3.1      | 应用外壳：三栏可拖拽布局、深浅主题、快捷键注册表、三 store（app/doc/history）、DebugPanel 挂载 | `473d944` |
 | S0-6.1      | Rust 流式解析骨架：`flat_ast.rs`/`stream.rs`、CLI `parse-bench`、criterion B1–B5 基准 + JSON 报告、ADR 0006（kind 保持 String） | `c0053eb` |
 | S0-5.1      | Renderer 接口消费 + Mock：`createRenderer(kind)` 工厂、`MockRenderer`、`viewport.ts` 统一坐标、ADR 0007（HitResult[]/Uint8Array 偏离） | `a47d0cc` |
+| S0-4.1a     | 文档模型契约扁平化：`nodes` 改 Record + `childIds` + `parentId`、schemaVersion 2、错误码 PROJECT_VERSION_UNSUPPORTED、core.createEmptyDocument、ADR 0008 | `fd61daf` |
 ### 3.2 规则落点（改代码前先看这里）
 
 | 硬规则             | 落点                                                                                                                                                                                   | 门禁                                                                  |
@@ -118,6 +120,7 @@ H. AppError vs Diagnostic：函数失败用Result<T, AppError>；文档内容问
 | 外壳与状态（S0-3.1） | `packages/core/src/shortcuts.ts`（`ShortcutRegistry`/`parseCombo`/`formatCombo`/`comboFromEvent`，纯逻辑无 DOM）；`apps/ui/src/stores/{app,document,history,editor-stores}.ts`（文档模型唯一真相的读取点，`open` 先 `history.reset` 再 `setDoc`）；`apps/ui/src/{storage,theme}.ts`、`layout/metrics.ts`（策略与纯函数）；`apps/ui/src/shortcuts/bindings.ts`（`SHELL_SHORTCUTS` 7 条）；`apps/ui/web/{App.tsx,layout/AppShell.tsx,layout/Splitter.tsx}`（React 树，只经 store 读） | `pnpm verify`（lint/format/depcheck/build/两条 vitest 链）+ `apps/ui/web/test/app-shell.test.tsx`（17 测试）+ `apps/ui/test/{storage,style-tokens}.test.ts` + `packages/core/test/shortcuts.test.ts` |
 | 主题令牌（S0-3.1） | `apps/ui/web/style.css`（`:root` 与 `[data-theme="dark"]` 各 10 个 `--*` 令牌）；`apps/ui/test/style-tokens.test.ts` 以**源码文本**为准校验：每个 `var()` 都有声明、两主题令牌集相同、名称全小写、无未使用令牌 | `pnpm test`；回归实测：把 `var(--ink)` 改为 `var(--Ink)` → 3 测试失败；把 `--danger` 改名 → 3 测试失败 |
 | Renderer 工厂（S0-5.1） | `packages/renderer/src/factory.ts`（`RENDERER_KINDS`/`isRendererKind`/`createRenderer(kind,opts)`；`konva` 抛 `RendererKindNotImplementedError{plannedIn:"S0-5.2"}`，未知 kind 抛 `UnknownRendererKindError{knownKinds}`）；`mock-renderer.ts`（`MockCall` 12 种、`recordedCalls/callsOf/countOf/clearCalls`、`dispose` 幂等且终态）；`viewport.ts`（`assertValidViewport`/`createViewport`/`screenToDocumentPoint`/`documentToScreenPoint`，唯一坐标实现）；`errors.ts`（进程内错误类型，不进 shared-types）；ADR 0007 | `packages/renderer/test/mock-renderer.test.ts`（60 测试）+ `packages/renderer/test/package-surface.test.ts`（5 测试：`src/renderer.ts` 无 `/konva/i`、无 konva import、接口无 `Blob`/`ImageData`/`HTMLCanvasElement`、`dependencies` 恰为 shared-types）+ `pnpm depcheck:arch` |
+| 扁平契约（S0-4.1a） | `packages/shared-types/src/document.ts`（`nodes: Record`/`childIds`/`parentId`/`schemaVersion=2`）；`packages/core/src/model/create-empty-document.ts`（唯一空文档骨架）；`packages/core/src/traversal.ts`、`packages/renderer/src/headless-backend.ts`、`packages/shared-types/src/commands.ts` 均改读表；ADR 0008（0.11ms 标注为调研数据） | `pnpm verify`；AC1 grep 仅 `props.children`（React 插槽）与 parse 域 `FlatNode.children`，非模型字段 |
 ### 3.3 门禁清单（收尾必跑）
 
 ```
