@@ -2,33 +2,26 @@
  * Renderer factory.
  *
  * `createRenderer(kind, options)` is the one place that decides *which* drawing library backs the
- * editor. Everything downstream sees {@link Renderer}, so a kind that is not implemented yet fails
- * at a single named call site instead of scattering `if (kind === ...)` through the UI.
+ * editor. Everything downstream sees {@link Renderer}, so Konva is constructed here and nowhere
+ * else in the UI.
  *
  * The backend-injection constructor {@link createRendererForBackend} remains the way the
- * composition root passes in a backend it built itself (the headless backend in tests, a future
- * canvas backend chosen by the shell).
+ * composition root passes in a backend it built itself (the headless backend in tests, the Konva
+ * backend chosen by the shell in production).
  */
 
 import type { Renderer, Viewport } from "./renderer.js";
 import { DefaultRenderer, createRendererForBackend } from "./default-renderer.js";
 import { MockRenderer } from "./mock-renderer.js";
-import { RendererKindNotImplementedError, UnknownRendererKindError } from "./errors.js";
+import { UnknownRendererKindError } from "./errors.js";
+import { KonvaBackend } from "./konva-backend.js";
 import { createViewport } from "./viewport.js";
 
-/**
- * Every kind the factory recognises.
- *
- * `konva` is recognised but unimplemented on purpose: the canvas backend arrives in S0-5.2, and
- * having the name reserved here is what keeps the UI from importing Konva "just this once".
- */
+/** Every kind the factory recognises. Both are implemented since S0-5.2. */
 export const RENDERER_KINDS = ["konva", "mock"] as const;
 
 /** A recognised renderer kind. */
 export type RendererKind = (typeof RENDERER_KINDS)[number];
-
-/** The story that supplies each not-yet-implemented kind. */
-const PLANNED_IN: Readonly<Record<string, string>> = { konva: "S0-5.2" };
 
 /** Options for {@link createRenderer}. */
 export interface CreateRendererOptions {
@@ -59,7 +52,6 @@ export function isRendererKind(value: unknown): value is RendererKind {
  * @param options - Initial viewport, or width/height shorthand.
  * @returns A renderer façade; never `null`.
  * @throws UnknownRendererKindError - `kind` is not in {@link RENDERER_KINDS}.
- * @throws RendererKindNotImplementedError - `kind` is valid but its backend does not exist yet.
  */
 export function createRenderer(
   kind: RendererKind | (string & {}),
@@ -70,11 +62,10 @@ export function createRenderer(
   switch (kind) {
     case "mock":
       return new MockRenderer({ viewport });
-    case "konva": {
-      // The registry knows the name; the implementation is a later story. Throwing a *different*
-      // error from the unknown-kind case is what tells a developer "not yet" rather than "typo".
-      throw new RendererKindNotImplementedError("konva", PLANNED_IN["konva"] ?? "a later story");
-    }
+    case "konva":
+      // Decision A (ADR 0011): this is the only production call site that constructs the Konva
+      // backend. The validated viewport is reused verbatim so a caller-supplied origin is kept.
+      return new DefaultRenderer(KonvaBackend.create(), viewport);
     default: {
       throw new UnknownRendererKindError(String(kind), RENDERER_KINDS);
     }

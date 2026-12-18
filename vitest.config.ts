@@ -25,9 +25,15 @@ export default defineConfig({
       },
       { find: /^@stackits\/core$/, replacement: fromRoot("./packages/core/src/index.ts") },
       { find: /^@stackits\/renderer$/, replacement: fromRoot("./packages/renderer/src/index.ts") },
+      { find: /^@stackits\/desktop$/, replacement: fromRoot("./apps/desktop/src/index.ts") },
+      // Konva's Node entry require("canvas") (an optional native dep). Tests never need real
+      // drawing; the stub keeps importing `@stackits/renderer` side-effect free (S0-5.2).
+      {
+        find: /^konva$/,
+        replacement: fromRoot("./packages/renderer/test/stubs/konva.ts"),
+      },
       { find: /^@stackits\/services$/, replacement: fromRoot("./packages/services/src/index.ts") },
       { find: /^@stackits\/ui$/, replacement: fromRoot("./apps/ui/src/index.ts") },
-      { find: /^@stackits\/desktop$/, replacement: fromRoot("./apps/desktop/src/index.ts") },
     ],
   },
   test: {

@@ -69,3 +69,23 @@ export class RendererKindNotImplementedError extends Error {
     this.plannedIn = plannedIn;
   }
 }
+
+/** Raised when a backend is mounted twice, or unmounted before it was mounted. */
+export class RendererAlreadyMountedError extends Error {
+  public constructor() {
+    super("Renderer backend is already mounted; unmount() before mounting again");
+    this.name = "RendererAlreadyMountedError";
+  }
+}
+
+/** Raised when the host element a renderer was asked to mount into does not exist. */
+export class RendererHostNotFoundError extends Error {
+  /** The id the caller supplied, kept verbatim for diagnostics. */
+  public readonly hostElementId: string;
+
+  public constructor(hostElementId: string) {
+    super(`renderer host element not found: ${JSON.stringify(hostElementId)}`);
+    this.name = "RendererHostNotFoundError";
+    this.hostElementId = hostElementId;
+  }
+}

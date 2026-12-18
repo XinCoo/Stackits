@@ -71,11 +71,15 @@ module.exports = {
     {
       name: "renderer-does-not-import-konva",
       comment:
-        "Konva is an implementation detail injected by the app shell (packages/renderer/backends " +
-        "lands in a later story). Importing it from the interface layer would make the Renderer " +
-        "abstraction meaningless.",
+        "S0-5.2 decision A (ADR 0011) confines the Konva import to exactly one file: " +
+        "packages/renderer/src/konva-backend.ts. `from.pathNot` is that single-file exception; " +
+        "every other renderer source file still fails the build if it imports Konva, so the " +
+        "Renderer abstraction cannot decay into a Konva-shaped interface by accident.",
       severity: "error",
-      from: { path: "(^|/)packages/renderer/src/" },
+      from: {
+        path: "(^|/)packages/renderer/src/",
+        pathNot: "(^|/)packages/renderer/src/konva-backend\\.ts$",
+      },
       to: { path: ["^konva", "^react-konva", "(^|/)node_modules/(react-)?konva/"] },
     },
     {

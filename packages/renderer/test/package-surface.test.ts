@@ -7,9 +7,10 @@
  * - AC1: the interface module must not mention a drawing library in any casing. A compiled `.d.ts`
  *   would drop comments, so checking `dist/` would pass even if someone documented Konva internals
  *   in the contract — and the next developer would take that as permission to import it.
- * - AC4: the dependency list is the architectural rule "renderer only knows shared-types", and
- *   `pnpm depcheck:arch` enforces the *import* side; this checks the *manifest* side, which
- *   dependency-cruiser cannot see.
+ * - AC4 (S0-5.2): the manifest allows exactly one drawing library, and source text proves that
+ *   `src/konva-backend.ts` is the only file that imports it. `pnpm depcheck:arch` enforces the
+ *   same exception with a file-level `from.pathNot` rule; this test is the second, independent
+ *   check so a loosening of one gate cannot silently widen the other.
  *
  * Reading files with `node:fs` (rather than `?raw` imports) follows the precedent set by
  * `apps/ui/test/style-tokens.test.ts`: Vite's asset plugins claim some extensions before the raw
@@ -41,11 +42,11 @@ describe("renderer interface surface (AC1)", () => {
     expect(interfaceSource).not.toMatch(/konva/i);
   });
 
-  it("imports no drawing library anywhere in src", () => {
-    // The interface is clean; the implementations must be too, until S0-5.2 adds exactly one file
-    // that is allowed to. Import syntax only, so the constant `RENDERER_KINDS` may still reserve
-    // the name for the factory.
-    for (const file of [
+  it("imports Konva in exactly one source file", () => {
+    // Decision A (ADR 0011): one file owns the library import. If a second file starts importing
+    // it, this list must be edited deliberately — which is the review signal the rule exists for.
+    const allowed = "src/konva-backend.ts";
+    const sources = [
       "src/renderer.ts",
       "src/errors.ts",
       "src/viewport.ts",
@@ -54,7 +55,14 @@ describe("renderer interface surface (AC1)", () => {
       "src/mock-renderer.ts",
       "src/factory.ts",
       "src/index.ts",
-    ]) {
+      allowed,
+    ] as const;
+
+    for (const file of sources) {
+      if (file === allowed) {
+        expect(readPackageFile(file)).toMatch(/from\s+["']konva["']/);
+        continue;
+      }
       expect(readPackageFile(file), file).not.toMatch(/from\s+["'](?:react-)?konva["']/i);
     }
   });
@@ -78,13 +86,16 @@ describe("renderer dependencies (AC4)", () => {
 
   const manifest = JSON.parse(readPackageFile("package.json")) as PackageManifest;
 
-  it("depends on @stackits/shared-types and nothing else", () => {
-    expect(manifest.dependencies).toEqual({ "@stackits/shared-types": "workspace:*" });
+  it("depends on @stackits/shared-types and exactly one drawing library", () => {
+    expect(manifest.dependencies).toEqual({
+      "@stackits/shared-types": "workspace:*",
+      konva: "^9.3.22",
+    });
   });
 
-  it("declares no runtime dependency outside the workspace packages", () => {
+  it("declares no runtime dependency outside the workspace and the one allowed library", () => {
     const names = Object.keys(manifest.dependencies ?? {});
 
-    expect(names.every((name) => name.startsWith("@stackits/"))).toBe(true);
+    expect(names.every((name) => name.startsWith("@stackits/") || name === "konva")).toBe(true);
   });
 });

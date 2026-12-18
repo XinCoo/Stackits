@@ -461,9 +461,12 @@ describe("createRenderer factory", () => {
     expect(() => createRenderer("webgl2")).toThrowError(/unknown renderer kind "webgl2"/);
   });
 
-  it("distinguishes 'not implemented yet' from 'unknown kind'", () => {
-    expect(() => createRenderer("konva")).toThrowError(/not implemented yet/);
-    expect(() => createRenderer("konva")).not.toThrowError(/unknown renderer kind/);
+  it("constructs a Konva-backed façade for kind konva (S0-5.2)", () => {
+    const renderer = createRenderer("konva");
+
+    expect(renderer.capabilities.supportsText).toBe(true);
+    expect(renderer.capabilities.supportsRasterExport).toBe(true);
+    expect(renderer.isMounted()).toBe(false);
   });
 
   it("names the known kinds in the unknown-kind error", () => {

@@ -30,6 +30,12 @@ export default defineConfig({
       { find: /^@stackits\/services$/, replacement: fromRoot("./packages/services/src/index.ts") },
       { find: /^@stackits\/ui$/, replacement: fromRoot("./apps/ui/src/index.ts") },
       { find: /^@stackits\/desktop$/, replacement: fromRoot("./apps/desktop/src/index.ts") },
+      // Keep the Node-side Konva stub here too: the real package's Node entry requires `canvas`,
+      // and DOM assertions use injected dependency fakes anyway (S0-5.2).
+      {
+        find: /^konva$/,
+        replacement: fromRoot("./packages/renderer/test/stubs/konva.ts"),
+      },
     ],
   },
   test: {
