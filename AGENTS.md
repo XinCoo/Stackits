@@ -101,6 +101,7 @@ I. JSDoc块必须闭合：未闭合的 `/* ... */` 会把后续字段吞进注�
 | S0-6.1      | Rust 流式解析骨架：`flat_ast.rs`/`stream.rs`、CLI `parse-bench`、criterion B1–B5 基准 + JSON 报告、ADR 0006（kind 保持 String） | `c0053eb` |
 | S0-5.1      | Renderer 接口消费 + Mock：`createRenderer(kind)` 工厂、`MockRenderer`、`viewport.ts` 统一坐标、ADR 0007（HitResult[]/Uint8Array 偏离） | `a47d0cc` |
 | S0-4.1a     | 文档模型契约扁平化：`nodes` 改 Record + `childIds` + `parentId`、schemaVersion 2、错误码 PROJECT_VERSION_UNSUPPORTED、core.createEmptyDocument、ADR 0008 | `fd61daf` |
+| S0-4.1b     | 512 桶写时复制节点表 + `NODE_TABLE` 能力符号 + 只读 Proxy 视图；`moveNode` 由全表浅拷贝改为单桶复制；ADR 0009；patch 基准门禁 + 归档 spike | `65d9f37` |
 ### 3.2 规则落点（改代码前先看这里）
 
 | 硬规则             | 落点                                                                                                                                                                                   | 门禁                                                                  |
@@ -121,6 +122,7 @@ I. JSDoc块必须闭合：未闭合的 `/* ... */` 会把后续字段吞进注�
 | 主题令牌（S0-3.1） | `apps/ui/web/style.css`（`:root` 与 `[data-theme="dark"]` 各 10 个 `--*` 令牌）；`apps/ui/test/style-tokens.test.ts` 以**源码文本**为准校验：每个 `var()` 都有声明、两主题令牌集相同、名称全小写、无未使用令牌 | `pnpm test`；回归实测：把 `var(--ink)` 改为 `var(--Ink)` → 3 测试失败；把 `--danger` 改名 → 3 测试失败 |
 | Renderer 工厂（S0-5.1） | `packages/renderer/src/factory.ts`（`RENDERER_KINDS`/`isRendererKind`/`createRenderer(kind,opts)`；`konva` 抛 `RendererKindNotImplementedError{plannedIn:"S0-5.2"}`，未知 kind 抛 `UnknownRendererKindError{knownKinds}`）；`mock-renderer.ts`（`MockCall` 12 种、`recordedCalls/callsOf/countOf/clearCalls`、`dispose` 幂等且终态）；`viewport.ts`（`assertValidViewport`/`createViewport`/`screenToDocumentPoint`/`documentToScreenPoint`，唯一坐标实现）；`errors.ts`（进程内错误类型，不进 shared-types）；ADR 0007 | `packages/renderer/test/mock-renderer.test.ts`（60 测试）+ `packages/renderer/test/package-surface.test.ts`（5 测试：`src/renderer.ts` 无 `/konva/i`、无 konva import、接口无 `Blob`/`ImageData`/`HTMLCanvasElement`、`dependencies` 恰为 shared-types）+ `pnpm depcheck:arch` |
 | 扁平契约（S0-4.1a） | `packages/shared-types/src/document.ts`（`nodes: Record`/`childIds`/`parentId`/`schemaVersion=2`）；`packages/core/src/model/create-empty-document.ts`（唯一空文档骨架）；`packages/core/src/traversal.ts`、`packages/renderer/src/headless-backend.ts`、`packages/shared-types/src/commands.ts` 均改读表；ADR 0008（0.11ms 标注为调研数据） | `pnpm verify`；AC1 grep 仅 `props.children`（React 插槽）与 parse 域 `FlatNode.children`，非模型字段 |
+| 节点表（S0-4.1b） | `packages/core/src/model/node-table.ts`（`buildFlatRecord`/`bucketIndex`/`createBuckets`/`withNode`/`readNodeTable`、`NODE_TABLE` 符号、只读 Proxy 视图）；`packages/shared-types/src/document.ts` `NodeTable`/`readNodeTable`；`commands.ts` `moveNode` 走单桶复制 + 普通记录回退；`traversal.ts` `forEachDocumentNode`/`countStoredNodes` O(1)；ADR 0009（Proxy 视图不可 structuredClone，落盘前需摊平） | `packages/core/test/node-table.test.ts`（13 测试）+ `pnpm bench:gate`（patch 三档 p95≤5ms）+ `pnpm verify`（461+18 测试）；JS 镜像 `benchmarks/runner/suites/patch.mjs` 与 TS 一致性靠单测保证 |
 ### 3.3 门禁清单（收尾必跑）
 
 ```
