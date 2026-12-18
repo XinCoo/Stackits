@@ -68,5 +68,8 @@ desktop.ini
 npm-debug.log*
 pnpm-debug.log*
 
+# Agent worktrees (harness scratch; each Story is merged into this repo)
+.agents/
+
 # Scratch files used to pass a multi-line commit message to `git commit -F`
 .git-msg*.txt
