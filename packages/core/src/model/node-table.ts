@@ -155,7 +155,67 @@ export function createNodeTable(record: Readonly<Record<NodeId, SceneNode>>): No
   return new BucketedNodeTable(buckets, size);
 }
 
+/**
+ * Rebuild a 512-bucket table and its read-only Proxy view from a persisted node record (S0-4.2).
+ *
+ * Named separately from {@link createNodeTable} so the persistence path reads as the inverse of
+ * {@link flattenNodeTable}: round-trip tests pair the two explicitly, and ADR 0009's "Proxy view is
+ * restored" acceptance criterion has a single function to point at.
+ *
+ * @param payload - Plain id-keyed nodes read from `document.json`.
+ * @returns A table with O(1) `get`/`withNode` and a read-only Proxy view.
+ */
+export function hydrateNodeTable(payload: Readonly<Record<NodeId, SceneNode>>): NodeTable {
+  return createNodeTable(payload);
+}
+
 /** The single empty table every new document starts from. */
 export function createEmptyNodeTable(): NodeTable {
   return createNodeTable({});
+}
+
+/**
+ * Materialise a plain, id-keyed record from any `DocumentModel.nodes` value.
+ *
+ * An S0-4.1b table's `view` is a Proxy whose target is empty; `Object.keys(view)` works but the
+ * object itself is not structured-cloneable (ADR 0009). `document.json` therefore stores a flat
+ * array of nodes, not this record — the record is an in-memory interchange shape only.
+ */
+export function flattenNodeTable(
+  nodes: Readonly<Record<NodeId, SceneNode>>,
+): Record<NodeId, SceneNode> {
+  const table = (nodes as { [NODE_TABLE]?: NodeTable })[NODE_TABLE];
+  if (table !== undefined) {
+    const flat: Record<NodeId, SceneNode> = {};
+    table.forEach((id, node) => {
+      flat[id] = node;
+    });
+    return flat;
+  }
+  return { ...nodes };
+}
+
+/**
+ * Rebuild a runtime node table from persisted nodes, skipping invalid ids (防错自检 C).
+ *
+ * A missing/empty id, or a key that disagrees with `node.id`, is a document-content problem: it is
+ * collected in `skipped` and the rest of the document still loads. Returning a `Result` here would
+ * violate rule H — diagnostics belong in `FlatAst.diagnostics`/the load report, not exceptions.
+ */
+export function hydrateNodeTableWithDiagnostics(nodes: Readonly<Record<NodeId, SceneNode>>): {
+  table: NodeTable;
+  skipped: string[];
+} {
+  const accepted: Record<NodeId, SceneNode> = {};
+  const skipped: string[] = [];
+  for (const id of Object.keys(nodes) as NodeId[]) {
+    const node = nodes[id];
+    if (node === undefined) continue;
+    if (id.length === 0 || node.id !== id) {
+      skipped.push(id.length === 0 ? "<empty>" : id);
+      continue;
+    }
+    accepted[id] = node;
+  }
+  return { table: createNodeTable(accepted), skipped };
 }

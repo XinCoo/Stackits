@@ -51,6 +51,13 @@ export const BUDGETS = Object.freeze({
     "fixture-20000.svg": Object.freeze({ "latencyMs.p95": 5 }),
     "fixture-200000.svg": Object.freeze({ "latencyMs.p95": 5 }),
   }),
+  // AC2: one full .stackits save+load cycle at the 200 000-node / 50 MB ceiling must stay ≤ 5 s.
+  // Smaller fixtures share the ceiling: the promise is about the large-file case, not micro speed.
+  project: Object.freeze({
+    "fixture-1000.svg": Object.freeze({ "latencyMs.p95": 5000 }),
+    "fixture-20000.svg": Object.freeze({ "latencyMs.p95": 5000 }),
+    "fixture-200000.svg": Object.freeze({ "latencyMs.p95": 5000 }),
+  }),
 });
 
 /**
@@ -140,7 +147,7 @@ export function evaluateResult(result) {
  *   passed: number,
  * }>}
  */
-export async function runGate({ derivedDir, suites = ["parse", "render", "patch"] }) {
+export async function runGate({ derivedDir, suites = ["parse", "render", "patch", "project"] }) {
   /** @type {GateCheck[]} */
   const checks = [];
   /** @type {string[]} */

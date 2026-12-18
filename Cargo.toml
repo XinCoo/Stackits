@@ -79,6 +79,10 @@ serde_json = "1"
 # module's docs for why.
 # `tracing` facade, MIT. 0.1 is the whole publishing line, so a caret range cannot cross a break.
 tracing = "0.1"
+# S0-4.2: DEFLATE for the `.stackits` ZIP container. `zip` could not be fetched in this offline
+# environment, so the host writes the ZIP framing itself (see `project_io.rs`). `flate2` is already
+# in the lockfile via allsorts, is MIT OR Apache-2.0, and with `rust_backend` needs no C toolchain.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # --- S0-2.1: the Tauri host -------------------------------------------------------------------
 # Pinned to 2.11.x, not the 2.13.x that `"2"` would resolve to today. tauri 2.12+ raises its MSRV
 # to 1.92, and this workspace pins 1.87.0 in `rust-toolchain.toml`. The whole point of a pinned

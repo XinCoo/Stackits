@@ -12,6 +12,7 @@
 
 export * from "./boot.js";
 export * from "./tauri-bridge.js";
+export * from "./project-worker.js";
 
 export * from "./layout/metrics.js";
 export * from "./theme.js";

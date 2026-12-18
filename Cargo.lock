@@ -3512,6 +3512,7 @@ dependencies = [
 name = "stackits-desktop"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "serde",
  "serde_json",
  "stackits-contracts",

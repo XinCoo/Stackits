@@ -45,13 +45,17 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import { probeHost } from "@stackits/desktop";
+import { decodeFrameBuffer } from "@stackits/core";
+import { encodeInWorker, type ProjectEncodeRequest } from "./project-worker.js";
 import {
   getAppInfo as getAppInfoFromHost,
   invokeCommand,
+  invokeRawCommand,
   setIpcTransport,
+  setRawIpcTransport,
   toAppIpcError,
 } from "@stackits/services";
-import { type AppError, type AppInfo } from "@stackits/shared-types";
+import { PROJECT_IO_COMMANDS, type AppError, type AppInfo } from "@stackits/shared-types";
 
 /**
  * Bind the real runtime to the transport layer (S0-2.2).
@@ -61,6 +65,42 @@ import { type AppError, type AppInfo } from "@stackits/shared-types";
  * matches `IpcTransport`.
  */
 setIpcTransport((command, args) => invoke<unknown>(command, args));
+
+/**
+ * Bind the raw byte transport used by `.stackits` save (S0-4.2).
+ *
+ * `@tauri-apps/api`'s `invoke` accepts a `Uint8Array` as the *whole* argument object and hands it to
+ * the host untouched; wrapping it in `{ bytes }` would JSON-encode 50 MB into a number array. No
+ * HTTP headers are set: the save metadata travels inside the byte payload (see
+ * `packages/shared-types/src/contracts/project.ts`), so a non-ASCII Windows path reaches Rust whole.
+ */
+setRawIpcTransport((command, body) => invoke<ArrayBuffer>(command, body));
+
+/** Result of slicing a Rust-produced load frame. Reuses core's shape, never restated here. */
+export type LoadedProjectFrame = ReturnType<typeof decodeFrameBuffer>;
+
+/**
+ * Serialise the current document and write it to the path from the save dialog (S0-4.2).
+ *
+ * The heavy `JSON.stringify` runs in a Worker (`encodeInWorker`); only one transferable byte buffer
+ * crosses back to the main thread and then into Tauri. Nothing is JSON-encoded by the IPC layer.
+ */
+export async function saveProjectFile(request: ProjectEncodeRequest): Promise<void> {
+  const response = await encodeInWorker(request);
+  await invokeRawCommand(PROJECT_IO_COMMANDS.save, response.bytes, {});
+}
+
+/**
+ * Read a `.stackits` file via the Rust host and slice it into zero-copy views (S0-4.2).
+ *
+ * The ZIP decode and CRC check run on Rust's blocking pool; the main thread only slices the returned
+ * `ArrayBuffer`. Resolves `null` in a plain browser so the shell needs no host check.
+ */
+export async function loadProjectFile(path: string): Promise<LoadedProjectFrame | null> {
+  if (!isDesktopHost()) return null;
+  const buffer = await invokeCommand<ArrayBuffer>(PROJECT_IO_COMMANDS.load, { path });
+  return decodeFrameBuffer(buffer);
+}
 
 /** Result of the "open" command. Mirrors `commands::PickedFile`. */
 export interface PickedFile {

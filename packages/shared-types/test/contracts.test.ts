@@ -34,9 +34,11 @@ import {
   FlatNodeSchema,
   IpcRequestSchema,
   IpcResponseSchema,
+  ProjectFrameHeaderSchema,
   ParseOptionsSchema,
   ParseStatsSchema,
   SecurityReportSchema,
+  SaveFrameMetaSchema,
   StrippedItemSchema,
 } from "../src/contracts/index.js";
 
@@ -68,6 +70,8 @@ const FIXTURE_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "echo-args-null": EchoRequestSchema,
   "echo-args-nested": EchoRequestSchema,
   "echo-result-null": EchoResultSchema,
+  "project-frame-header": ProjectFrameHeaderSchema,
+  "save-frame-meta": SaveFrameMetaSchema,
 };
 
 /**
@@ -180,6 +184,33 @@ const TS_SAMPLES: Readonly<Record<string, unknown>> = {
     payload: { empty: {}, list: [1, 2, 3], deep: { a: { b: { c: [null, true, "x"] } } } },
   },
   "echo-result-null": { payload: null },
+  "project-frame-header": {
+    manifest: {
+      formatVersion: 1,
+      documentId: "doc-fixture",
+      createdAt: "2026-12-18T00:00:00.000Z",
+      appVersion: "0.0.0-test",
+      assetCount: 1,
+    },
+    documentByteLength: 128,
+    assets: [{ id: "asset-0", mimeType: "image/png", offset: 128, length: 64 }],
+    originalSvg: { id: "original.svg", mimeType: "image/svg+xml", offset: 192, length: 256 },
+  },
+  "save-frame-meta": {
+    path: "C:\\Users\\中文\\实验.stackits",
+    header: {
+      manifest: {
+        formatVersion: 1,
+        documentId: "doc-fixture",
+        createdAt: "2026-12-18T00:00:00.000Z",
+        appVersion: "0.0.0-test",
+        assetCount: 1,
+      },
+      documentByteLength: 128,
+      assets: [{ id: "asset-0", mimeType: "image/png", offset: 128, length: 64 }],
+      originalSvg: { id: "original.svg", mimeType: "image/svg+xml", offset: 192, length: 256 },
+    },
+  },
 };
 
 /** Load a committed fixture as already-parsed JSON. */

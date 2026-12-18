@@ -40,6 +40,7 @@ benchmarks/files/real/
 benchmarks/derived/*.json
 benchmarks/derived/fixtures/
 benchmarks/derived/*.svg
+benchmarks/derived/*.stackits
 
 # Test / coverage output
 coverage/

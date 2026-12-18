@@ -159,6 +159,79 @@ pub struct EchoResult {
     pub payload: serde_json::Value,
 }
 
+/// `.stackits` container metadata. Mirror of `ManifestSchema` (S0-4.2, ADR 0010).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Manifest {
+    /// Container format version. Must be 1; checked at the command boundary.
+    pub format_version: u32,
+    /// Stable id of the contained document; must match `document.json.id`.
+    pub document_id: String,
+    /// ISO-8601 creation timestamp.
+    pub created_at: String,
+    /// Writer version, for diagnostics only — never branched on (rule 12).
+    pub app_version: String,
+    /// Number of binary assets in the archive.
+    pub asset_count: usize,
+}
+
+/// A byte range inside a raw frame body. Mirror of `ByteRangeSchema`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ByteRange {
+    /// Asset id, or `original.svg`.
+    pub id: String,
+    /// MIME type of the stored bytes.
+    pub mime_type: String,
+    /// Offset from the start of the raw frame body.
+    pub offset: usize,
+    /// Number of bytes at `offset`.
+    pub length: usize,
+}
+
+/// How to slice a raw frame body. Mirror of `ProjectFrameHeaderSchema`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectFrameHeader {
+    /// Container metadata.
+    pub manifest: Manifest,
+    /// Length of the `document.json` slice at the start of the body.
+    pub document_byte_length: usize,
+    /// Asset byte ranges, in body order.
+    pub assets: Vec<ByteRange>,
+    /// Optional embedded original SVG.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub original_svg: Option<ByteRange>,
+}
+
+/// Metadata prefixed to a raw save payload: `[u32 LE metaLen][UTF-8 JSON meta][body]`.
+///
+/// The path and frame header travel inside the byte payload, never as HTTP headers: a Windows
+/// path with non-ASCII characters cannot be represented in a browser `Headers` ByteString.
+/// Mirror of `SaveFrameMetaSchema` in `@stackits/shared-types`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SaveFrameMeta {
+    /// Absolute destination path chosen by the save dialog.
+    pub path: String,
+    /// How to slice the body that follows this metadata.
+    pub header: ProjectFrameHeader,
+}
+
+/// Result half of `load_stackits_file`, prepended with a 4-byte little-endian header length.
+/// The frontend slices this into views; no JSON encoding of document bytes ever occurs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectFrame {
+    /// JSON header describing the body.
+    pub header: ProjectFrameHeader,
+    /// Raw `document.json` bytes.
+    pub document: Vec<u8>,
+    /// Asset payloads, aligned with `header.assets`.
+    pub assets: Vec<Vec<u8>>,
+    /// Raw original SVG bytes, when present.
+    pub original_svg: Option<Vec<u8>>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

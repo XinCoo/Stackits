@@ -160,8 +160,29 @@ export type IpcTransport = (
   args: Readonly<Record<string, unknown>>,
 ) => Promise<unknown>;
 
+/**
+ * The byte-carrying half of the transport (S0-4.2).
+ *
+ * `.stackits` documents are tens of megabytes: passing them as a named argument would make
+ * `@tauri-apps/api` JSON-encode the `Uint8Array` into a number array (many copies, one long task).
+ * Tauri instead accepts the whole payload as raw bytes. The save metadata is *inside* those bytes
+ * (`[u32 LE metaLen][UTF-8 JSON meta][body]`) because HTTP headers are Latin-1 and cannot carry a
+ * non-ASCII Windows path; see `SaveFrameMetaSchema` in `@stackits/shared-types`. The `headers`
+ * argument is kept for forward compatibility and is empty on the M0 document path. This function
+ * is the *only* path those bytes take; unlike {@link IpcTransport} it resolves to an `ArrayBuffer`,
+ * which the host produces with `tauri::ipc::Response::new(Vec<u8>)`.
+ */
+export type RawIpcTransport = (
+  command: string,
+  body: Uint8Array,
+  headers: Readonly<Record<string, string>>,
+) => Promise<ArrayBuffer>;
+
 /** The installed transport, or `null` before the shell binds one. */
 let transport: IpcTransport | null = null;
+
+/** The installed byte transport, or `null` before the shell binds one. */
+let rawTransport: RawIpcTransport | null = null;
 
 /**
  * Bind the runtime that carries commands. Called once by the shell.
@@ -172,9 +193,19 @@ export function setIpcTransport(next: IpcTransport | null): void {
   transport = next;
 }
 
+/**
+ * Bind the runtime that carries raw byte payloads. Called once by the shell.
+ *
+ * @param next - Byte transport to install; pass `null` to unbind.
+ */
+export function setRawIpcTransport(next: RawIpcTransport | null): void {
+  rawTransport = next;
+}
+
 /** Drop the installed transport, so the next call reports that none is bound. */
 export function resetIpcTransport(): void {
   transport = null;
+  rawTransport = null;
 }
 
 /**
@@ -187,6 +218,11 @@ export function resetIpcTransport(): void {
  */
 export function hasIpcTransport(): boolean {
   return transport !== null;
+}
+
+/** Report whether a byte transport is bound (mainly a test/diagnostics aid). */
+export function hasRawIpcTransport(): boolean {
+  return rawTransport !== null;
 }
 
 /** Options accepted by {@link invokeCommand}. */
@@ -353,6 +389,48 @@ export async function invokeCommand<T>(
   try {
     const result = await current(command, buildWireArgs(args, normalised));
     return result as T;
+  } catch (error) {
+    throw toAppIpcError(error);
+  }
+}
+
+/**
+ * Send one raw byte payload to a host command and receive its `ArrayBuffer` reply.
+ *
+ * The counterpart of {@link invokeCommand} for the `.stackits` document path (S0-4.2). Argument
+ * validation mirrors the JSON path so a typo fails here rather than inside the webview, and the
+ * same {@link toAppIpcError} normalisation applies to rejections: rule 12 callers still branch on a
+ * stable code, never on the host's message.
+ *
+ * @param command - Snake_case command name registered by the host.
+ * @param body - The complete raw frame body; ownership stays with the caller.
+ * @param headers - Reserved metadata headers; empty for the M0 document path.
+ * @returns The host's raw reply as an `ArrayBuffer`.
+ * @throws AppIpcError - `IPC_INVALID_ARG` for a bad argument or an unbound transport, otherwise the
+ * host's own stable code.
+ */
+export async function invokeRawCommand(
+  command: string,
+  body: Uint8Array,
+  headers: Readonly<Record<string, string>>,
+): Promise<ArrayBuffer> {
+  requireCommandName(command);
+  if (!(body instanceof Uint8Array)) {
+    throw invalidArgument("A raw IPC call requires a Uint8Array body");
+  }
+  for (const [name, value] of Object.entries(headers)) {
+    if (name.trim().length === 0 || typeof value !== "string") {
+      throw invalidArgument(`Raw IPC header '${name}' must have a string value`);
+    }
+  }
+  const current = rawTransport;
+  if (current === null) {
+    throw invalidArgument(
+      "No raw IPC transport is bound; the host shell must call setRawIpcTransport() before sending files",
+    );
+  }
+  try {
+    return await current(command, body, headers);
   } catch (error) {
     throw toAppIpcError(error);
   }

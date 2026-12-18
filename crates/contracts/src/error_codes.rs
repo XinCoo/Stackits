@@ -30,6 +30,12 @@ pub const PROJECT_INTEGRITY: &str = "PROJECT_INTEGRITY";
 pub const PROJECT_VERSION_UNSUPPORTED: &str = "PROJECT_VERSION_UNSUPPORTED";
 /// A stored document is not decodable at all.
 pub const PROJECT_CORRUPT: &str = "PROJECT_CORRUPT";
+/// A filesystem or ZIP operation failed while reading/writing a `.stackits` file.
+pub const PROJECT_IO: &str = "PROJECT_IO";
+/// The central directory or entry framing of a `.stackits` ZIP is invalid.
+pub const PROJECT_INVALID_ARCHIVE: &str = "PROJECT_INVALID_ARCHIVE";
+/// `manifest.json` is missing, malformed, or declares an unsupported `formatVersion`.
+pub const PROJECT_MANIFEST_UNSUPPORTED: &str = "PROJECT_MANIFEST_UNSUPPORTED";
 /// An IPC request carried an invalid argument.
 pub const IPC_INVALID_ARG: &str = "IPC_INVALID_ARG";
 /// An IPC payload asked for an encoding that is not wired up yet (only `json` is).

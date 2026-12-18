@@ -25,6 +25,7 @@ pub mod ipc;
 pub mod logging;
 pub mod menu;
 pub mod paths;
+pub mod project_io;
 pub mod recent;
 pub mod state;
 use tauri::{AppHandle, Manager, WindowEvent};
@@ -189,6 +190,9 @@ pub fn run() -> tauri::Result<()> {
             // S0-1.4: reachability probes for the two new skeleton crates.
             commands::geom_ping,
             commands::font_ping,
+            // S0-4.2: raw-byte `.stackits` container I/O.
+            commands::save_stackits_file,
+            commands::load_stackits_file,
             // S0-2.2: the IPC substrate's own commands. They are what the frontend's transport talks
             // to before any business command exists; `get_app_info` above is the substrate's fourth
             // command and is re-exported by `ipc::commands` rather than registered twice.

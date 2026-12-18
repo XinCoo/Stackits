@@ -4,8 +4,15 @@
       "id": 1,
       "parent": -1,
       "kind": "svg",
-      "attrs": [["viewBox", "0 0 100 50"]],
-      "children": [2],
+      "attrs": [
+        [
+          "viewBox",
+          "0 0 100 50"
+        ]
+      ],
+      "children": [
+        2
+      ],
       "text": null
     },
     {
@@ -13,14 +20,22 @@
       "parent": 1,
       "kind": "rect",
       "attrs": [
-        ["x", "1"],
-        ["width", "4"]
+        [
+          "x",
+          "1"
+        ],
+        [
+          "width",
+          "4"
+        ]
       ],
       "children": [],
       "text": null
     }
   ],
-  "rootIds": [1],
+  "rootIds": [
+    1
+  ],
   "diagnostics": [
     {
       "level": "warn",

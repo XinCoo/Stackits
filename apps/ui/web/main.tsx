@@ -10,6 +10,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App.js";
+import { bindProjectWorker } from "./project-worker-client.js";
 import "./style.css";
 
 const container = document.getElementById("app");
@@ -19,6 +20,9 @@ if (container === null) {
   // is better than an empty window with no explanation.
   throw new Error("index.html is missing the #app mount point");
 }
+
+// Bind the save Worker before any component can call `saveProjectFile` (S0-4.2, rule 8).
+bindProjectWorker();
 
 createRoot(container).render(
   <StrictMode>

@@ -10,5 +10,6 @@
 export * from "./ids.js";
 export * from "./model/create-empty-document.js";
 export * from "./model/node-table.js";
+export * from "./model/project-io.js";
 export * from "./shortcuts.js";
 export * from "./traversal.js";

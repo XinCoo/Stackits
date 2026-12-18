@@ -6,5 +6,7 @@
       "reason": "scripts are never allowed"
     }
   ],
-  "warnings": ["external reference removed"]
+  "warnings": [
+    "external reference removed"
+  ]
 }

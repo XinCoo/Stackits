@@ -34,8 +34,8 @@ use serde_json::json;
 // S0-1.4: the parse-domain types stay in stackits-parser; the IPC envelopes come from the
 // contracts crate. One generator writes both so a single command refreshes the whole snapshot.
 use stackits_contracts::{
-    AppError, AppInfo, EchoArgs, EchoResult, Encoding, FixturePayload, IpcFailure, IpcRequest,
-    IpcResponse, IpcSuccess, TransferMode,
+    AppError, AppInfo, ByteRange, EchoArgs, EchoResult, Encoding, FixturePayload, IpcFailure,
+    IpcRequest, IpcResponse, IpcSuccess, Manifest, ProjectFrameHeader, SaveFrameMeta, TransferMode,
 };
 use stackits_parser::contracts::{
     Diagnostic, DiagnosticLevel, FlatAst, FlatNode, ParseOptions, ParseStats, SecurityReport,
@@ -288,5 +288,39 @@ fn generate_rust_contract_fixtures() {
                 detail: Some(json!({ "line": 3 })),
             },
         }),
+    );
+
+    // S0-4.2: the .stackits framing contracts. One sample with an asset and an original SVG,
+    // one minimal sample, so both optional branches are pinned on both sides.
+    let frame_header = ProjectFrameHeader {
+        manifest: Manifest {
+            format_version: 1,
+            document_id: "doc-fixture".to_owned(),
+            created_at: "2026-12-18T00:00:00.000Z".to_owned(),
+            app_version: "0.0.0-test".to_owned(),
+            asset_count: 1,
+        },
+        document_byte_length: 128,
+        assets: vec![ByteRange {
+            id: "asset-0".to_owned(),
+            mime_type: "image/png".to_owned(),
+            offset: 128,
+            length: 64,
+        }],
+        original_svg: Some(ByteRange {
+            id: "original.svg".to_owned(),
+            mime_type: "image/svg+xml".to_owned(),
+            offset: 192,
+            length: 256,
+        }),
+    };
+    write_fixture(&dir, "project-frame-header", &frame_header);
+    write_fixture(
+        &dir,
+        "save-frame-meta",
+        &SaveFrameMeta {
+            path: "C:\\Users\\中文\\实验.stackits".to_owned(),
+            header: frame_header,
+        },
     );
 }

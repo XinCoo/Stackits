@@ -2,7 +2,15 @@
   "id": 1,
   "parent": -1,
   "kind": "svg",
-  "attrs": [["viewBox", "0 0 100 50"]],
-  "children": [2, 3],
+  "attrs": [
+    [
+      "viewBox",
+      "0 0 100 50"
+    ]
+  ],
+  "children": [
+    2,
+    3
+  ],
   "text": null
 }

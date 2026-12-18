@@ -9,3 +9,4 @@ export * from "./parse.js";
 export * from "./ipc.js";
 export * from "./error-codes.js";
 export * from "./encoding.js";
+export * from "./project.js";

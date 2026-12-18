@@ -17,8 +17,8 @@ use serde_json::json;
 // S0-1.4: envelopes live in stackits-contracts, parse types in stackits-parser. This test is the
 // only place where a TypeScript-authored fixture is deserialized by Rust, so it must name both.
 use stackits_contracts::{
-    AppError, AppInfo, EchoArgs, EchoResult, Encoding, FixturePayload, IpcRequest, IpcResponse,
-    TransferMode,
+    AppError, AppInfo, ByteRange, EchoArgs, EchoResult, Encoding, FixturePayload, IpcRequest,
+    IpcResponse, Manifest, ProjectFrameHeader, SaveFrameMeta, TransferMode,
 };
 use stackits_parser::contracts::{
     Diagnostic, DiagnosticLevel, FlatAst, FlatNode, ParseOptions, ParseStats, SecurityReport,
@@ -184,4 +184,39 @@ fn ipc_substrate_roundtrip() {
         nested.payload["deep"]["a"]["b"]["c"],
         json!([null, true, "x"])
     );
+}
+
+/// S0-4.2: the framing contracts travel as a `[u32 metaLen][JSON meta][raw body]` byte payload.
+/// A one-sided camelCase/field rename must fail here, not silently produce a zero-length range.
+#[test]
+fn project_frame_contracts_roundtrip() {
+    let header: ProjectFrameHeader = deserialize("project-frame-header");
+    assert_eq!(
+        header.manifest,
+        Manifest {
+            format_version: 1,
+            document_id: "doc-fixture".to_owned(),
+            created_at: "2026-12-18T00:00:00.000Z".to_owned(),
+            app_version: "0.0.0-test".to_owned(),
+            asset_count: 1,
+        }
+    );
+    assert_eq!(header.document_byte_length, 128);
+    assert_eq!(
+        header.assets,
+        vec![ByteRange {
+            id: "asset-0".to_owned(),
+            mime_type: "image/png".to_owned(),
+            offset: 128,
+            length: 64,
+        }]
+    );
+    assert_eq!(
+        header.original_svg.as_ref().map(|range| range.length),
+        Some(256)
+    );
+
+    let meta: SaveFrameMeta = deserialize("save-frame-meta");
+    assert_eq!(meta.path, "C:\\Users\\中文\\实验.stackits");
+    assert_eq!(meta.header, header);
 }

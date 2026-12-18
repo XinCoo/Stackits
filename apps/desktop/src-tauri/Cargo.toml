@@ -41,6 +41,8 @@ stackits-font = { workspace = true }
 # app through `stackits-parser`'s re-export) and the `tracing` facade for `source=rs` records.
 stackits-contracts = { workspace = true }
 tracing = { workspace = true }
+# S0-4.2: DEFLATE backend for the hand-written ZIP container (pure Rust, already in the lockfile).
+flate2 = { workspace = true }
 
 [dev-dependencies]
 # S0-1.4 (AC3): `tauri`'s `test` feature ships `MockRuntime`, which lets `tests/probes_ipc.rs` push

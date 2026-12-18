@@ -17,6 +17,7 @@
 use std::path::PathBuf;
 
 use serde::Serialize;
+use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
@@ -24,8 +25,10 @@ use crate::errors::{app_error, error_codes};
 use crate::events::{MenuEventPayload, MENU_EVENT};
 use crate::menu::{self, MenuAction};
 use crate::paths;
+use crate::project_io;
 use crate::recent;
 use crate::state::AppState;
+use stackits_contracts::ProjectFrameHeader;
 use stackits_geom::Vec2;
 use stackits_parser::contracts::AppError;
 
@@ -410,6 +413,160 @@ pub fn dispatch_menu_action(app: &AppHandle, action: &MenuAction, id: &str) {
 #[must_use]
 pub fn window_state_path(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_data_dir().ok()
+}
+
+/// Save a `.stackits` container.
+///
+/// The large document is the *whole* invoke payload (raw bytes): putting it inside `{ bytes }`
+/// would make `@tauri-apps/api` JSON-encode it as a number array. Metadata (path + frame header)
+/// travels in a `[u32 LE metaLen][UTF-8 JSON meta][body]` prefix inside that same payload, so no
+/// HTTP header ever has to carry a non-ASCII Windows path. ZIP work runs on the blocking pool.
+#[tauri::command]
+pub async fn save_stackits_file(request: Request<'_>) -> Result<(), AppError> {
+    let framed = match request.body() {
+        InvokeBody::Raw(bytes) => bytes.clone(),
+        InvokeBody::Json(_) => {
+            return Err(app_error(
+                error_codes::IPC_INVALID_ARG,
+                "save_stackits_file requires a raw byte body",
+            ));
+        },
+    };
+    let meta = project_io::decode_save_meta(&framed)?;
+    let path = meta.path;
+    let header = meta.header;
+    let raw = meta.body;
+
+    let document_end = header.document_byte_length;
+    if document_end > raw.len() {
+        return Err(app_error(
+            error_codes::PROJECT_INVALID_ARCHIVE,
+            "documentByteLength exceeds the raw body",
+        ));
+    }
+    let mut ranges: Vec<(String, usize, usize)> = Vec::with_capacity(header.assets.len() + 1);
+    for range in &header.assets {
+        let end = range.offset.checked_add(range.length).ok_or_else(|| {
+            app_error(error_codes::PROJECT_INVALID_ARCHIVE, "asset range overflow")
+        })?;
+        if range.offset < document_end || end > raw.len() {
+            return Err(app_error(
+                error_codes::PROJECT_INVALID_ARCHIVE,
+                format!("asset range {} is outside the raw body", range.id),
+            ));
+        }
+        ranges.push((range.id.clone(), range.offset, end));
+    }
+    if let Some(range) = &header.original_svg {
+        let end = range.offset.checked_add(range.length).ok_or_else(|| {
+            app_error(
+                error_codes::PROJECT_INVALID_ARCHIVE,
+                "original.svg range overflow",
+            )
+        })?;
+        if range.offset < document_end || end > raw.len() {
+            return Err(app_error(
+                error_codes::PROJECT_INVALID_ARCHIVE,
+                "original.svg range is outside the raw body",
+            ));
+        }
+        ranges.push((range.id.clone(), range.offset, end));
+    }
+
+    let manifest_text = serde_json::to_vec(&header.manifest).map_err(|error| {
+        app_error(
+            error_codes::PROJECT_IO,
+            format!("manifest encode failed: {error}"),
+        )
+    })?;
+    let mut entries: Vec<project_io::ZipEntry> = vec![
+        project_io::ZipEntry {
+            name: "manifest.json".to_owned(),
+            bytes: manifest_text,
+        },
+        project_io::ZipEntry {
+            name: "document.json".to_owned(),
+            bytes: raw[..document_end].to_vec(),
+        },
+    ];
+    for (index, (id, start, end)) in ranges.iter().enumerate() {
+        let name = if id == "original.svg" {
+            "original.svg".to_owned()
+        } else {
+            format!("assets/{index}")
+        };
+        entries.push(project_io::ZipEntry {
+            name,
+            bytes: raw[*start..*end].to_vec(),
+        });
+    }
+
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), AppError> {
+        let archive = project_io::write_zip(&entries)?;
+        std::fs::write(&path, archive).map_err(|error| {
+            app_error(
+                error_codes::PROJECT_IO,
+                format!("cannot write {path}: {error}"),
+            )
+        })
+    })
+    .await
+    .map_err(|error| {
+        app_error(
+            error_codes::PROJECT_IO,
+            format!("save task failed: {error}"),
+        )
+    })??;
+    Ok(())
+}
+
+/// Load a `.stackits` container and return one framed `ArrayBuffer` to the frontend.
+#[tauri::command]
+pub async fn load_stackits_file(path: String) -> Result<Response, AppError> {
+    let frame = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>, AppError> {
+        let bytes = std::fs::read(&path).map_err(|error| {
+            app_error(
+                error_codes::PROJECT_IO,
+                format!("cannot read {path}: {error}"),
+            )
+        })?;
+        let entries = project_io::read_zip(&bytes)?;
+        let manifest = project_io::parse_manifest(project_io::entry(&entries, "manifest.json")?)?;
+        let document = project_io::entry(&entries, "document.json")?.to_vec();
+        let assets: Vec<Vec<u8>> = entries
+            .iter()
+            .filter(|entry| entry.name.starts_with("assets/"))
+            .map(|entry| entry.bytes.clone())
+            .collect();
+        // `filter` keeps central-directory order, which is the order the ranges were built in.
+        let original = project_io::entry(&entries, "original.svg")
+            .ok()
+            .map(<[u8]>::to_vec);
+        let (document_len, asset_ranges, original_range) =
+            project_io::body_ranges(document.len(), &assets, original.as_deref());
+        let header = ProjectFrameHeader {
+            manifest,
+            document_byte_length: document_len,
+            assets: asset_ranges,
+            original_svg: original_range,
+        };
+        let mut body = document;
+        for asset in assets {
+            body.extend_from_slice(&asset);
+        }
+        if let Some(original) = original {
+            body.extend_from_slice(&original);
+        }
+        project_io::encode_frame(&header, &body)
+    })
+    .await
+    .map_err(|error| {
+        app_error(
+            error_codes::PROJECT_IO,
+            format!("load task failed: {error}"),
+        )
+    })??;
+    Ok(Response::new(frame))
 }
 
 #[cfg(test)]
