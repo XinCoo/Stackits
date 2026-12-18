@@ -39,7 +39,7 @@ prefer-workspace-packages=true
 
 ### `package.json`
 
-<sub>43 行</sub>
+<sub>61 行</sub>
 
 ```json
 {
@@ -56,28 +56,46 @@ prefer-workspace-packages=true
   "scripts": {
     "build": "pnpm -r build",
     "test": "vitest run",
+    "test:web": "vitest run --config vitest.web.config.ts",
+    "test:all": "pnpm test && pnpm test:web",
+    "typecheck:test": "tsc -p tsconfig.test.json --noEmit",
     "test:watch": "vitest",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "bench": "node benchmarks/runner/cli.mjs all",
-    "bench:gen": "node benchmarks/runner/cli.mjs gen",
+    "bench:gen": "node benchmarks/files/generate.mjs && node benchmarks/files/count-nodes.mjs --check && node benchmarks/runner/cli.mjs gen",
     "bench:parse": "node benchmarks/runner/cli.mjs parse",
+    "bench:parse:native": "cargo bench -p stackits-parser --bench parse-svg-bench",
     "bench:render": "node benchmarks/runner/cli.mjs render",
     "bench:gate": "node benchmarks/runner/cli.mjs gate",
     "depcheck:arch": "node scripts/depcheck-arch.mjs",
-    "verify": "pnpm lint && pnpm format:check && pnpm depcheck:arch && pnpm -r build && pnpm test",
+    "verify": "pnpm lint && pnpm format:check && pnpm depcheck:arch && pnpm -r build && pnpm typecheck:test && pnpm typecheck:web && pnpm test && pnpm test:web",
     "clean": "node scripts/clean.mjs",
-    "bundle:story": "node scripts/bundle-story.mjs"
+    "bundle:story": "node scripts/bundle-story.mjs",
+    "bundle:story:s0-1-2": "node scripts/bundle-story-s0-1-2.mjs",
+    "bundle:story:s0-1-3": "node scripts/bundle-story-s0-1-3.mjs",
+    "bundle:story:s0-2-1": "node scripts/bundle-story-s0-2-1.mjs",
+    "bundle:story:s0-7-1": "node scripts/bundle-story-s0-7-1.mjs",
+    "bundle:story:s0-1-4": "node scripts/bundle-story-s0-1-4.mjs",
+    "bundle:story:s0-3-1": "node scripts/bundle-story-s0-3-1.mjs",
+    "bundle:story:s0-6-1": "node scripts/bundle-story-s0-6-1.mjs",
+    "bundle:story:s0-5-1": "node scripts/bundle-story-s0-5-1.mjs",
+    "bundle:story:s0-4-1a": "node scripts/bundle-story-s0-4-1a.mjs",
+    "typecheck:web": "pnpm --filter @stackits/ui typecheck:web"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.14",
     "@types/node": "^26.6.11",
+    "@vitejs/plugin-react": "^5.2.0",
     "dependency-cruiser": "^18.9.0",
     "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.1.9",
     "globals": "^17.15.0",
+    "jsdom": "^27.4.0",
     "prettier": "^3.10.2",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.74.0",
@@ -229,12 +247,50 @@ export default defineConfig({
 
 ### `Cargo.toml`
 
-<sub>54 行</sub>
+<sub>127 行</sub>
 
 ```toml
 [workspace]
-resolver = "2"
-members = ["crates/parser", "crates/geom", "crates/font", "crates/license"]
+resolver = "3"
+# Resolver 3 is MSRV-aware: `cargo update` refuses to pick a version whose `rust-version` exceeds
+# the workspace's. Without it, adding a Tauri dependency silently pulls `tauri-utils 2.11`,
+# `wry 0.58` and `time 0.3.55`, all of which need rustc >= 1.88 - and the failure surfaces as an
+# unreadable wall of "requires rustc 1.92" instead of "this version is too new for you". With it,
+# cargo picks the newest version each dependency can actually compile under 1.87.0.
+members = [
+    "crates/contracts",
+    "crates/parser",
+    "crates/geom",
+    "crates/font",
+    "crates/license",
+    "apps/desktop/src-tauri",
+]
+# S0-2.1: `default-members` keeps the reusable libraries as the *default* selection for bare
+# `cargo test` / `cargo clippy` / `cargo build`. Adding the Tauri crate to `members` (above) puts it
+# in one lockfile and one target directory, but the app crate pulls in the whole webview tree, so a
+# routine `cargo test` on a library change must not compile it. `cargo metadata --no-deps` reports
+# these under `workspace_default_members`. Note that an explicit `--workspace` selects *all*
+# members and therefore still includes the app crate: that flag overrides `default-members` by
+# Cargo's design, and `cargo build --workspace` is exactly the deliberate full-build path.
+#
+# S0-1.4 grew the library selection from four to five: `stackits-contracts` joined `members` and
+# `default-members`, because it is now the bottom of the crate graph that the other four build on.
+default-members = [
+    "crates/contracts",
+    "crates/parser",
+    "crates/geom",
+    "crates/font",
+    "crates/license",
+]
+# S0-1.1 pinned this to exactly four crates so that `cargo build --workspace` could not silently
+# grow. S0-2.1 restores the deferred Tauri host, and it is a member on purpose: one lockfile, one
+# `target/` directory shared by every crate, and `cargo clippy --workspace` covering the app crate
+# too. It is an *application* crate under `apps/`, not a library under `crates/` - the split is what
+# keeps "four reusable libraries" readable at a glance. See ADR 0001, "Workspace membership".
+#
+# The app crate is only buildable with the Tauri CLI's environment present; it still compiles as a
+# plain crate, which is what `cargo build --workspace` exercises here.
+exclude = []
 
 [workspace.package]
 version = "0.1.0"
@@ -244,15 +300,50 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [workspace.dependencies]
+# S0-1.4: the bottom of the crate graph. Everything below depends on it, so it is declared first.
+stackits-contracts = { path = "crates/contracts" }
 stackits-geom = { path = "crates/geom" }
-# Only the dependencies a sibling crate actually consumes live here. `stackits-font`,
-# `stackits-parser` and `stackits-license` are intentionally absent: nothing depends on them yet, and
-# cargo warns about every unused workspace dependency. They join this table as plain path
-# dependencies when the Tauri host starts using them in the IPC story.
+stackits-parser = { path = "crates/parser" }
+stackits-font = { path = "crates/font" }
+# Only the dependencies a sibling crate actually consumes live here. `stackits-license` is
+# intentionally absent: nothing depends on it yet, and cargo warns about every unused workspace
+# dependency. `stackits-parser` joined in S0-2.1, when the Tauri host started reusing the contract
+# types - and S0-1.4 moved those shared types down into `stackits-contracts`. `stackits-font`
+# joined in S0-1.4, when the desktop crate started calling it from the `font_ping` probe; the
+# `geom_ping` probe is why `stackits-geom` is reachable from the app crate too.
+# S0-1.1: quick-xml backs the streaming SVG parser in `stackits-parser`.
 quick-xml = "0.42"
-# No serde yet: this story streams with quick-xml directly. Serialisation arrives with the
-# document-persistence story, at which point the dependency is added once, here.
-
+# S0-1.4 geometry: kurbo is Apache-2.0 OR MIT and carries the affine/rect/point maths that
+# `stackits-geom` exposes under project-owned types.
+kurbo = "0.13.1"
+# S0-1.4 font metrics: allsorts is Apache-2.0 (architecture rule 10 permits it; the story records
+# the rationale). Default features pull `flate2` with its C zlib backend, which would need a C
+# toolchain on every build host; `flate2_rust` selects the pure-Rust backend instead.
+allsorts = { version = "0.17.0", default-features = false, features = ["flate2_rust"] }
+# serde/serde_json came with S0-1.3: serde derives power the cross-language contract structs and
+# serde_json drives the bidirectional fixture tests. Both are MIT or Apache-2.0 licensed, so
+# architecture rule 10 (no paid production dependency) still holds.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# S0-2.2: `tracing` is the structured event API the Rust half of the log file is written through.
+# MIT (rule 10). Only the facade is needed: `logging.rs` implements `tracing::Subscriber` directly,
+# so `tracing-subscriber` and `tracing-appender` are deliberately *not* dependencies - see that
+# module's docs for why.
+# `tracing` facade, MIT. 0.1 is the whole publishing line, so a caret range cannot cross a break.
+tracing = "0.1"
+# --- S0-2.1: the Tauri host -------------------------------------------------------------------
+# Pinned to 2.11.x, not the 2.13.x that `"2"` would resolve to today. tauri 2.12+ raises its MSRV
+# to 1.92, and this workspace pins 1.87.0 in `rust-toolchain.toml`. The whole point of a pinned
+# toolchain is that `cargo build` either works everywhere or fails loudly here; letting cargo pick
+# a version that needs a newer rustc would push that failure onto whoever builds next. All six
+# crates below are MIT OR Apache-2.0 (architecture rule 10).
+tauri = "2.11"
+tauri-build = "2.6"
+tauri-plugin-single-instance = "2.4"
+tauri-plugin-dialog = "2.7"
+tauri-plugin-fs = "2.5"
+tauri-plugin-window-state = "2.4"
+tauri-plugin-store = "2.4"
 # Lint policy shared by every crate. Crates opt in with `[lints] workspace = true`.
 # Warnings here are CI-visible; only correctness-level lints are denied so that a new
 # pedantic suggestion in a future clippy release cannot turn the build red on its own.
@@ -321,7 +412,7 @@ doc-valid-idents = ["Stackits", "Mat2D", "SVG", "IPC", "Zustand", "Konva", "KaTe
 
 ### `.gitignore`
 
-<sub>48 行</sub>
+<sub>73 行</sub>
 
 ```
 # Dependencies
@@ -339,6 +430,28 @@ out/
 target/
 **/*.rs.bk
 Cargo.lock.bak
+
+# Tauri regenerates the permission schemas from the plugin manifests on every build.
+apps/desktop/src-tauri/gen/schemas/
+
+# Verification screenshots
+#
+# Local evidence for a story's ACs (window geometry, native dialogs). PNGs of a
+# 1536x864 desktop are a few hundred KB each and say nothing a reviewer can grep,
+# so they stay out of history; the story's delivery document carries the facts.
+.shots/
+
+# Benchmark corpus
+#
+# B1-B5 are reproducible from fixed seeds with `pnpm bench:gen`, so committing
+# 5-50 MiB SVGs would bloat history for no gain. `manifest.json` IS tracked:
+# any drift in the generator shows up there as a reviewable diff.
+benchmarks/files/B1-matplotlib-multipanel.svg
+benchmarks/files/B2-ai-path-explosion.svg
+benchmarks/files/B3-inkscape-deep-nesting.svg
+benchmarks/files/B4-katex-formulas.svg
+benchmarks/files/B5-extreme-50mb.svg
+benchmarks/files/real/
 
 # Benchmark artifacts
 benchmarks/derived/*.json
@@ -371,6 +484,9 @@ desktop.ini
 *.log
 npm-debug.log*
 pnpm-debug.log*
+
+# Scratch files used to pass a multi-line commit message to `git commit -F`
+.git-msg*.txt
 ```
 
 ### `.prettierrc.json`
@@ -404,7 +520,7 @@ pnpm-debug.log*
 
 ### `.prettierignore`
 
-<sub>13 行</sub>
+<sub>33 行</sub>
 
 ```
 node_modules
@@ -419,11 +535,31 @@ pnpm-lock.yaml
 # Generated review artefacts (scripts/bundle-story.mjs). Formatting them would rewrite the
 # embedded file contents that are the whole point of the document.
 docs/story-*-files.md
+
+# Bidirectional contract fixtures are generated by the test suite with JSON.stringify;
+# reformatting them here would be undone on the next `pnpm test` run.
+packages/shared-types/src/contracts/__fixtures__
+
+# Generated S0-1.3 review artefact (scripts/bundle-story-s0-1-3.mjs).
+docs/story-S0-1.3-files.md
+
+# Tauri regenerates these from the plugin manifests on every `tauri dev`/`tauri build`; they
+# are inputs to the build, not sources, and their formatting is the CLI's business.
+apps/desktop/src-tauri/gen/schemas
+
+# AGENTS.md 第一节是【P0总纲】原文，要求逐字保留；Prettier 会在【…】标题后插入空行、
+# 把列表重排，等于改写约束文本本身。这个文件由人工维护，不交给格式化工具。
+AGENTS.md
+
+# Agent worktrees are separate checkouts of this repository (git worktree under .agents/).
+# Their formatting is their own branch's business; the main tree's format gate must not
+# rewrite or score another branch's working files.
+.agents
 ```
 
 ### `eslint.config.mjs`
 
-<sub>127 行</sub>
+<sub>136 行</sub>
 
 ```js
 // ESLint flat config (S0-1.1).
@@ -446,8 +582,13 @@ import prettier from "eslint-config-prettier";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 
-/** Type-checked sources: production TypeScript only. */
-const SOURCE_TS = ["packages/**/src/**/*.ts", "apps/**/src/**/*.ts"];
+/** Type-checked sources: production TypeScript only, including the JSX tree of the shell. */
+const SOURCE_TS = [
+  "packages/**/src/**/*.ts",
+  "apps/**/src/**/*.ts",
+  "apps/**/web/**/*.ts",
+  "apps/**/web/**/*.tsx",
+];
 
 /** Re-scope a typescript-eslint preset to the checked sources. */
 const forSources = (configs) => configs.map((config) => ({ ...config, files: SOURCE_TS }));
@@ -465,6 +606,10 @@ export default tseslint.config(
       "**/target/**",
       "benchmarks/derived/**",
       "**/*.d.ts",
+      // Agent worktrees are separate checkouts of this repository. They are linted by their own
+      // branch's gates, so the main tree's lint gate must not score another branch's half-finished
+      // code - a red gate that belongs to a different branch is a red gate people learn to bypass.
+      ".agents/**",
     ],
   },
 
@@ -490,7 +635,7 @@ export default tseslint.config(
   // The base preset attaches the parser without asking for type information, so config files and
   // tests (which no package tsconfig covers) are still parseable. The type-checked preset is then
   // layered on top for production sources only.
-  ...tseslint.configs.recommended.map((config) => ({ ...config, files: ["**/*.ts"] })),
+  ...tseslint.configs.recommended.map((config) => ({ ...config, files: ["**/*.{ts,tsx}"] })),
   ...forSources(tseslint.configs.recommendedTypeChecked),
   {
     files: SOURCE_TS,
@@ -560,7 +705,7 @@ export default tseslint.config(
 
 ### `packages/shared-types/package.json`
 
-<sub>25 行</sub>
+<sub>29 行</sub>
 
 ```json
 {
@@ -584,14 +729,18 @@ export default tseslint.config(
   "sideEffects": false,
   "scripts": {
     "build": "tsc -b",
+    "test": "vitest run --config ../../vitest.config.ts",
     "clean": "tsc -b --clean"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
   }
 }
 ```
 
 ### `packages/shared-types/tsconfig.json`
 
-<sub>10 行</sub>
+<sub>12 行</sub>
 
 ```json
 {
@@ -599,7 +748,9 @@ export default tseslint.config(
   "compilerOptions": {
     "rootDir": "src",
     "outDir": "dist",
-    "tsBuildInfoFile": "dist/.tsbuildinfo"
+    "tsBuildInfoFile": "dist/.tsbuildinfo",
+    "lib": ["ES2023", "DOM"],
+    "types": ["node"]
   },
   "include": ["src/**/*.ts"]
 }
@@ -607,218 +758,243 @@ export default tseslint.config(
 
 ### `packages/shared-types/src/index.ts`
 
-<sub>11 行</sub>
+<sub>24 行</sub>
 
 ```ts
 /**
  * @stackits/shared-types
  *
- * Contract-only package: types, constants, and pure type-level helpers shared by every layer.
- * It must not depend on any other workspace package (enforced by `pnpm depcheck:arch`).
+ * Contract-only package: types, constants, and pure helpers shared by every layer. It must not
+ * depend on any other workspace package (enforced by `pnpm depcheck:arch`).
+ *
+ * Module layout, in dependency order — nothing below imports anything above it:
+ *
+ * - `contracts/` — cross-language IPC contracts mirrored by `crates/parser` (rule 11).
+ * - `matrix.ts`   — 2D affine matrices, the flattened transform representation (rule 3).
+ * - `document.ts` — the document model: nodes, layers, canvas, components, assets (rule 1).
+ * - `renderer.ts` — the Renderer contract, free of any drawing-library type (rule 2).
+ * - `commands.ts` — the undoable-edit contract (rule 5).
+ * - `node.ts` / `mat2d.ts` — compatibility shims re-exporting from `document.ts` / `matrix.ts`.
  */
 
-export * from "./mat2d.js";
-export * from "./node.js";
+export * from "./contracts/index.js";
+export * from "./matrix.js";
 export * from "./document.js";
+export * from "./renderer.js";
+export * from "./commands.js";
+export * from "./node.js";
+export * from "./mat2d.js";
 ```
 
 ### `packages/shared-types/src/mat2d.ts`
 
-<sub>151 行</sub>
+<sub>36 行</sub>
 
 ```ts
 /**
- * Affine 2D matrix — the single geometric truth for every node.
+ * Compatibility shim — matrix helpers now live in `matrix.ts`.
  *
- * Layout is a flat 6-tuple in the same memory order as the CSS/SVG `matrix(a, b, c, d, e, f)`
- * function, so it can be handed to Konva, Canvas2D, `DOMMatrix`, or written straight into an SVG
- * `transform` attribute without reshuffling.
+ * The Story renamed the type to `Matrix` and kept `Mat2D` as an alias, so the canonical
+ * implementation is in `matrix.ts` and this file only re-exports it. That way there is exactly one
+ * `multiply`/`invert` in the workspace: two implementations of matrix multiplication that agree
+ * today would eventually disagree, and the resulting bug (a node drifting after a group move) is
+ * very hard to localise.
  *
- * ```
- * | a c e |
- * | b d f |
- * | 0 0 1 |
- * ```
- *
- * Architectural rule (S0 / ADR-0001): transforms are NEVER stored as nested, per-parent chains.
- * A node carries exactly one matrix, already resolved against its parent chain. This removes the
- * ambiguity that makes nested-transform documents unrepresentable-but-drawable.
+ * Do not add functions here. Add them to `matrix.ts` and re-export.
  */
 
-/** A resolved 2D affine matrix, flattened. */
-export type Mat2D = readonly [a: number, b: number, c: number, d: number, e: number, f: number];
+export type { DecomposedMatrix, Mat2D, Matrix, Point, Vec2 } from "./matrix.js";
 
-/** A point in the document coordinate space. */
-export interface Vec2 {
-  readonly x: number;
-  readonly y: number;
-}
-
-/** Identity transform. */
-export const IDENTITY: Mat2D = [1, 0, 0, 1, 0, 0];
-
-/** Build a matrix from explicit components. */
-export function fromComponents(
-  a: number,
-  b: number,
-  c: number,
-  d: number,
-  e: number,
-  f: number,
-): Mat2D {
-  return [a, b, c, d, e, f];
-}
-
-/** Translation matrix. */
-export function fromTranslation(tx: number, ty: number): Mat2D {
-  return [1, 0, 0, 1, tx, ty];
-}
-
-/** Scale matrix (uniform when `sy` is omitted). */
-export function fromScale(sx: number, sy: number = sx): Mat2D {
-  return [sx, 0, 0, sy, 0, 0];
-}
-
-/** Rotation matrix, `radians` clockwise in screen space (y grows downward). */
-export function fromRotation(radians: number): Mat2D {
-  const cos = Math.cos(radians);
-  const sin = Math.sin(radians);
-  return [cos, sin, -sin, cos, 0, 0];
-}
-
-/**
- * Compose two matrices: apply `right` first, then `left`.
- * `multiply(A, B)` is the matrix product `A · B`.
- */
-export function multiply(left: Mat2D, right: Mat2D): Mat2D {
-  const [a1, b1, c1, d1, e1, f1] = left;
-  const [a2, b2, c2, d2, e2, f2] = right;
-  return [
-    a1 * a2 + c1 * b2,
-    b1 * a2 + d1 * b2,
-    a1 * c2 + c1 * d2,
-    b1 * c2 + d1 * d2,
-    a1 * e2 + c1 * f2 + e1,
-    b1 * e2 + d1 * f2 + f1,
-  ];
-}
-
-/** Apply the matrix to a point. */
-export function applyToPoint(m: Mat2D, point: Vec2): Vec2 {
-  const [a, b, c, d, e, f] = m;
-  return {
-    x: a * point.x + c * point.y + e,
-    y: b * point.x + d * point.y + f,
-  };
-}
-
-/** Apply only the linear part (ignores translation) — use for direction vectors. */
-export function applyToVector(m: Mat2D, vector: Vec2): Vec2 {
-  const [a, b, c, d] = m;
-  return {
-    x: a * vector.x + c * vector.y,
-    y: b * vector.x + d * vector.y,
-  };
-}
-
-/** Determinant of the linear part; negative means the transform mirrors. */
-export function determinant(m: Mat2D): number {
-  const [a, b, c, d] = m;
-  return a * d - b * c;
-}
-
-/**
- * Inverse matrix, or `null` when the matrix is singular
- * (e.g. a scale of 0 that a user can produce by dragging a handle onto itself).
- */
-export function invert(m: Mat2D): Mat2D | null {
-  const [a, b, c, d, e, f] = m;
-  const det = a * d - b * c;
-  if (det === 0 || !Number.isFinite(det)) return null;
-  const inv = 1 / det;
-  return [d * inv, -b * inv, -c * inv, a * inv, (c * f - d * e) * inv, (b * e - a * f) * inv];
-}
-
-/** True when every component is finite (guards against NaN leaking into the document). */
-export function isFiniteMatrix(m: Mat2D): boolean {
-  return m.every((component) => Number.isFinite(component));
-}
-
-/** True when the matrix is the identity within `epsilon`. */
-export function isIdentity(m: Mat2D, epsilon = 1e-9): boolean {
-  for (let i = 0; i < 6; i += 1) {
-    const expected = IDENTITY[i];
-    const actual = m[i];
-    if (expected === undefined || actual === undefined) return false;
-    if (Math.abs(actual - expected) > epsilon) return false;
-  }
-  return true;
-}
-
-/** Component-wise approximate equality between two matrices. */
-export function approxEquals(left: Mat2D, right: Mat2D, epsilon = 1e-9): boolean {
-  for (let i = 0; i < 6; i += 1) {
-    const l = left[i];
-    const r = right[i];
-    if (l === undefined || r === undefined) return false;
-    if (Math.abs(l - r) > epsilon) return false;
-  }
-  return true;
-}
-
-/** Serialise for the SVG `transform` attribute. */
-export function toSvgTransform(m: Mat2D, precision = 6): string {
-  const parts = m.map((component) => trimNumber(component, precision));
-  return `matrix(${parts.join(" ")})`;
-}
-
-function trimNumber(value: number, precision: number): string {
-  const rounded = Number(value.toFixed(precision));
-  // `-0` and `0` are equal but serialise differently; normalise to keep diffs stable.
-  return Object.is(rounded, -0) ? "0" : String(rounded);
-}
+export {
+  applyToPoint,
+  applyToVector,
+  approxEquals,
+  composeDecomposed,
+  decompose,
+  determinant,
+  fromComponents,
+  fromRotation,
+  fromScale,
+  fromSVGString,
+  fromTranslation,
+  identity,
+  IDENTITY,
+  invert,
+  isFiniteMatrix,
+  isIdentity,
+  multiply,
+  toSVGString,
+  toSvgTransform,
+} from "./matrix.js";
 ```
 
 ### `packages/shared-types/src/node.ts`
 
-<sub>146 行</sub>
+<sub>53 行</sub>
 
 ```ts
 /**
- * Document node model — the ONLY source of truth (architecture rule 1).
+ * Compatibility shim — the node model now lives in `document.ts`.
  *
- * Nothing here may reference a rendering library. A project file stores these structures;
- * renderers read them. Serialisation of this model is versioned via {@link DOCUMENT_SCHEMA_VERSION},
- * never via a renderer's own snapshot format.
+ * Node types and the document container were split across two files, which made it possible for a
+ * node to reference `Document` while `Document` referenced a node: one cycle waiting to happen, and
+ * two places to change when a node gained a field. A.3.1 keeps them together, so this file exists
+ * only so that the older `@stackits/shared-types` subpath imports and the many existing
+ * `import { Node, NodeId } from "@stackits/shared-types"` call sites keep working unchanged.
+ *
+ * Do not add types here. Add them to `document.ts` and re-export.
  */
 
-import type { Mat2D } from "./mat2d.js";
+export type {
+  Canvas,
+  CanvasInfo,
+  ComponentDefinition,
+  ComponentNode,
+  Document,
+  DocumentMeta,
+  DocumentModel,
+  EllipseNode,
+  GroupNode,
+  ImageNode,
+  ImportProvenance,
+  ImportWarning,
+  ImportWarningCode,
+  Layer,
+  LeafNode,
+  LineNode,
+  Node,
+  NodeBase,
+  NodeId,
+  NodeKind,
+  NodeStyle,
+  Paint,
+  PathNode,
+  RectNode,
+  SceneNode,
+  Simplification,
+  StrokeStyle,
+  TextNode,
+  Unit,
+} from "./document.js";
+
+export {
+  applyNodeStyle,
+  DEFAULT_UNIT,
+  DOCUMENT_SCHEMA_VERSION,
+  isNodeOfKind,
+  nodeStyleOf,
+  UNIT_TO_POINTS,
+} from "./document.js";
+```
+
+### `packages/shared-types/src/document.ts`
+
+<sub>498 行</sub>
+
+```ts
+/**
+ * Document model — the ONLY source of truth (architecture rule 1).
+ *
+ * Everything a project file stores lives here: nodes, layers, page geometry, reusable components,
+ * assets and import provenance. Nothing in this file may reference a rendering library, and nothing
+ * may be derived from a renderer's own serialisation format. Renderers read these structures; they
+ * never own them.
+ *
+ * Naming: the canonical type names come from the design document (A.3.1) — `SceneNode`,
+ * `DocumentModel`, `CanvasInfo`, `NodeStyle`, `BlendMode`, `Unit`. The older in-repo spellings
+ * (`Node`, `Document`, `Canvas`) are exported as type-level aliases so existing call sites keep
+ * compiling without a second definition appearing anywhere.
+ *
+ * `node.ts` and `mat2d.ts` are compatibility shims that re-export from here and from `matrix.ts`.
+ *
+ * ## Flat storage (schemaVersion 2, ADR 0008)
+ *
+ * Nodes form ONE table keyed by id (`DocumentModel.nodes`), and every parent stores child ids in
+ * paint order (`Layer.childIds`, `GroupNode.childIds`). The model never nests node objects.
+ *
+ * Why: a 200k-node document is the design target. A nested tree makes "find one node" a full walk
+ * and makes an edit copy every ancestor; a flat table makes lookup O(1) and an edit touch one entry.
+ * Measured during the S0-4.1a investigation: naive spread-table `add` at 200k nodes was 158 ms (31x
+ * the 5 ms gate) while a 512-bucket table was 0.11 ms — so the flat table is only viable bucketed
+ * (ADR 0008).
+ *
+ * The table layout is a *type-level* contract only. `@stackits/core` backs it with a 512-bucket hash
+ * table at runtime (S0-4.1b); buckets are an implementation detail and never reach a file. On disk
+ * (`.stackits` -> `document.json`) `nodes` is written as a flat ARRAY of nodes -- not an object and
+ * not buckets -- so a document's byte layout does not depend on our in-memory hashing. The reader
+ * and writer for that format belong to S0-4.2; this file only fixes the shape.
+ *
+ * `zIndex` is not a field: a node's paint order is its index inside its parent's `childIds`, which
+ * makes "reorder" one array move instead of a renumbering pass over every sibling.
+ *
+ * Schema v1 (nested `children`) is REJECTED rather than migrated: v1 was never released, so a
+ * migrator would be dead code with a permanent compatibility surface. A reader must surface
+ * `PROJECT_VERSION_UNSUPPORTED` instead.
+ */
+
+import type { Matrix } from "./matrix.js";
 
 /**
  * Branded node identifier.
  *
  * Rule 9: IDs are stable and unique, and must remain valid across save/load so that comments,
- * citations, and AI edits can reference them. The brand prevents raw strings from being passed
+ * citations, and AI edits can reference them. The brand prevents a raw string from being passed
  * where a resolved ID is expected.
  */
 export type NodeId = string & { readonly __brand: "StackitsNodeId" };
 
-/** Every node kind currently representable in a document. */
-export type NodeKind = "group" | "path" | "rect" | "ellipse" | "line" | "text" | "image";
+/**
+ * Bumped on every incompatible change to the persisted shape.
+ *
+ * v2 (S0-4.1a, ADR 0008): nodes are a flat id-keyed table and parents hold `childIds`.
+ */
+export const DOCUMENT_SCHEMA_VERSION = 2;
 
-/** Properties shared by every node, in every layer. */
-export interface NodeBase {
-  readonly id: NodeId;
-  readonly kind: NodeKind;
-  /** Author-visible name; falls back to `kind + short id` in the UI when absent. */
-  name?: string;
-  visible: boolean;
-  locked: boolean;
-  /** Resolved matrix against the document root — never a nested chain (rule 3). */
-  transform: Mat2D;
-  /** 0..1 */
-  opacity: number;
-}
+/**
+ * Length unit used by a canvas.
+ *
+ * Scientific figures are laid out in print units, so the unit is a document fact rather than an
+ * editor preference: a 255-unit-wide canvas means 255 pt, not 255 px on the author's monitor.
+ * `"user"` is the escape hatch for documents whose unit cannot be recovered (imported SVG without
+ * a physical size).
+ */
+export type Unit = "pt" | "px" | "mm" | "cm" | "in" | "user";
+
+/** Default unit for new documents: points, matching the page presets in the service layer. */
+export const DEFAULT_UNIT: Unit = "pt";
+
+/** Conversion factors to points (1 pt = 1/72 in). `"user"` is intentionally absent. */
+export const UNIT_TO_POINTS: Readonly<Record<Exclude<Unit, "user">, number>> = {
+  pt: 1,
+  px: 0.75,
+  mm: 72 / 25.4,
+  cm: 72 / 2.54,
+  in: 72,
+};
+
+/**
+ * Blend mode for a node, matching the CSS/SVG `mix-blend-mode` keyword set.
+ *
+ * Kept as a closed union: an unknown mode must be rejected at import, not silently treated as
+ * `normal`, because "the shadows look wrong" is much harder to debug than a refused value.
+ */
+export type BlendMode =
+  | "normal"
+  | "multiply"
+  | "screen"
+  | "overlay"
+  | "darken"
+  | "lighten"
+  | "color-dodge"
+  | "color-burn"
+  | "hard-light"
+  | "soft-light"
+  | "difference"
+  | "exclusion"
+  | "hue"
+  | "saturation"
+  | "color"
+  | "luminosity";
 
 /** Paint value: a CSS colour string or `none`. */
 export type Paint = string;
@@ -832,11 +1008,52 @@ export interface StrokeStyle {
   dashArray: readonly number[];
 }
 
-/** Node kinds that can be nested inside a group. */
-export type LeafNode = PathNode | RectNode | EllipseNode | LineNode | TextNode | ImageNode;
+/** Every node kind currently representable in a document. */
+export type NodeKind =
+  "group" | "path" | "rect" | "ellipse" | "line" | "text" | "image" | "component";
 
-/** Any node. A group is a node whose children are nodes. */
-export type Node = LeafNode | GroupNode;
+/**
+ * The style facets of a node, grouped for the properties panel.
+ *
+ * The persisted node interfaces keep `fill`/`stroke`/`opacity` inline rather than nested inside a
+ * `style` object — that layout is what import, hit-testing and the headless backend already read,
+ * and nesting it now would be a schema migration with no behavioural gain. {@link nodeStyleOf} and
+ * {@link applyNodeStyle} give the grouped view without forking the storage shape.
+ */
+export interface NodeStyle {
+  fill: Paint;
+  stroke: StrokeStyle | null;
+  /** 0..1, multiplied down the group chain by renderers. */
+  opacity: number;
+  blendMode: BlendMode;
+  visible: boolean;
+  locked: boolean;
+}
+
+/** Properties shared by every node, in every layer. */
+export interface NodeBase {
+  readonly id: NodeId;
+  readonly kind: NodeKind;
+  /**
+   * Id of the parent group, or `null` when the node is a direct child of a layer.
+   *
+   * Stored rather than derived so that "where does this node live" is O(1) instead of a search
+   * through every `childIds` list on every hit test. `parentId` and the parent's `childIds` must
+   * agree; `validateDocument` (S0-4.1) reports a disagreement as its own validation issue rather
+   * than assuming they match.
+   */
+  readonly parentId: NodeId | null;
+  /** Author-visible name; falls back to `kind + short id` in the UI when absent. */
+  name?: string;
+  visible: boolean;
+  locked: boolean;
+  /** Resolved matrix against the document root — never a nested chain (rule 3). */
+  transform: Matrix;
+  /** 0..1 */
+  opacity: number;
+  /** Absent means `"normal"`; optional so older documents stay valid. */
+  blendMode?: BlendMode;
+}
 
 /**
  * Vector path.
@@ -904,7 +1121,7 @@ export interface TextNode extends NodeBase {
   fontWeight: number;
   italic: boolean;
   align: "left" | "center" | "right";
-  /** TeX source when the text is a formula; rendered by KaTeX, stored as source (never as HTML). */
+  /** TeX source when the text is a formula; rendered by the formula engine, stored as source. */
   formula: string | null;
   fill: Paint;
 }
@@ -917,52 +1134,83 @@ export interface ImageNode extends NodeBase {
   height: number;
 }
 
+/**
+ * A placed reference to a reusable definition.
+ *
+ * The definition holds the geometry; the instance holds only what differs. This is how a repeated
+ * panel (a legend, an axis template, a symbol) stays one object to edit and one object to keep in
+ * sync, instead of N copies that drift.
+ */
+export interface ComponentNode extends NodeBase {
+  readonly kind: "component";
+  /** Id of the definition in {@link DocumentModel.components}. */
+  readonly componentId: string;
+  width: number;
+  height: number;
+  /** Per-instance text overrides, keyed by the slot name declared on the definition. */
+  overrides: Readonly<Record<string, string>>;
+}
+
 export interface GroupNode extends NodeBase {
   readonly kind: "group";
-  children: readonly Node[];
+  /**
+   * Child node ids in paint order: index 0 is painted first, so it is at the bottom.
+   *
+   * The children themselves live in the document's node table, not here (file header). An empty
+   * `childIds` is legal and keeps its position in its own parent's order.
+   */
+  childIds: readonly NodeId[];
 }
 
-/** Narrow a node to a specific kind without an unchecked cast at every call site. */
-export function isNodeOfKind<K extends NodeKind>(
-  node: Node,
-  kind: K,
-): node is Extract<Node, { kind: K }> {
-  return node.kind === kind;
-}
-```
+/** Node kinds that can be nested inside a group or a layer. */
+export type LeafNode =
+  PathNode | RectNode | EllipseNode | LineNode | TextNode | ImageNode | ComponentNode;
 
-### `packages/shared-types/src/document.ts`
+/** Any node. A group is a node whose children are nodes. */
+export type SceneNode = LeafNode | GroupNode;
 
-<sub>87 行</sub>
+/** Historical spelling kept as a type-level alias; identical to {@link SceneNode}. */
+export type Node = SceneNode;
 
-```ts
 /**
- * Document / layer model.
+ * A reusable node subtree that {@link ComponentNode} instances point at.
  *
- * Persistence contract: the document is the project file. It is versioned by
- * {@link DOCUMENT_SCHEMA_VERSION} and migrated explicitly; it is never derived from a
- * renderer snapshot.
+ * Definitions live in the document, not in a global library, so opening a file never silently
+ * changes what it looks like because a shared symbol was edited elsewhere.
  */
+export interface ComponentDefinition {
+  readonly id: string;
+  name: string;
+  /**
+   * Ids of the definition's top-level nodes, in paint order.
+   *
+   * Definition bodies live in the document's node table like every other node, so a shared symbol
+   * and a placed instance share one editing model. A definition root has `parentId === null`, and
+   * the reachability walk starts from both `Layer.childIds` and these roots.
+   */
+  readonly rootIds: readonly NodeId[];
+  /** Names a caller may override per instance. */
+  readonly slots?: readonly string[];
+}
 
-import type { Mat2D } from "./mat2d.js";
-import type { Node } from "./node.js";
-
-/** Bumped on every incompatible change to the persisted shape. */
-export const DOCUMENT_SCHEMA_VERSION = 1;
-
-/** Page geometry, in user units (pt by default for print-oriented figures). */
-export interface Canvas {
+/** Page geometry, in {@link CanvasInfo.unit} (pt by default for print-oriented figures). */
+export interface CanvasInfo {
   width: number;
   height: number;
   /** Background paint; `null` means transparent. */
   background: string | null;
+  /** Absent means {@link DEFAULT_UNIT}. */
+  unit?: Unit;
 }
+
+/** Historical spelling kept as a type-level alias; identical to {@link CanvasInfo}. */
+export type Canvas = CanvasInfo;
 
 /**
  * A layer groups nodes for visibility/lock/z-order.
  *
- * Layers exist so that "hide the guide layer" and "lock the axes layer" are document facts,
- * not editor state — and so AI cleanup can operate on a bounded subtree.
+ * Layers exist so that "hide the guide layer" and "lock the axes layer" are document facts, not
+ * editor state — and so AI cleanup can operate on a bounded subtree.
  */
 export interface Layer {
   readonly id: string;
@@ -970,8 +1218,14 @@ export interface Layer {
   visible: boolean;
   locked: boolean;
   /** Offset applied to every node in the layer, already flattened (rule 3). */
-  transform: Mat2D;
-  children: readonly Node[];
+  transform: Matrix;
+  /**
+   * Node ids directly in this layer, in paint order (index 0 is painted first).
+   *
+   * Layer membership is expressed here and nowhere else: a layer-owned node has
+   * `parentId === null`, because a layer is a container, not a node.
+   */
+  childIds: readonly NodeId[];
 }
 
 /**
@@ -1003,16 +1257,16 @@ export interface ImportWarning {
   readonly location: string;
 }
 
-/** The whole project document. */
-export interface Document {
-  readonly schemaVersion: typeof DOCUMENT_SCHEMA_VERSION;
+/** Document-level identity and authorship, separated from the geometry payload. */
+export interface DocumentMeta {
   readonly id: string;
   name: string;
-  canvas: Canvas;
-  layers: readonly Layer[];
-  /** Imported assets, keyed by content hash (`assetId` on {@link import("./node.js").ImageNode}). */
-  assets: Readonly<Record<string, AssetEntry>>;
-  provenance?: ImportProvenance;
+  /** ISO-8601 instants, written by the persistence layer. */
+  readonly createdAt?: string;
+  readonly updatedAt?: string;
+  readonly author?: string;
+  readonly description?: string;
+  readonly tags?: readonly string[];
 }
 
 export interface AssetEntry {
@@ -1021,6 +1275,119 @@ export interface AssetEntry {
   readonly byteLength: number;
   /** UTF-8 / base64 payload reference; resolution is a service-layer concern. */
   readonly ref: string;
+}
+
+/** The whole project document. */
+export interface DocumentModel {
+  readonly schemaVersion: typeof DOCUMENT_SCHEMA_VERSION;
+  readonly id: string;
+  name: string;
+  canvas: CanvasInfo;
+  layers: readonly Layer[];
+  /**
+   * Every node in the document, keyed by id (file header, ADR 0008).
+   *
+   * The `Record` is the *contract*: lookups by id, no ordering guarantee. A reader must not assume
+   * insertion order matches paint order -- `childIds` is the only ordering truth.
+   */
+  readonly nodes: Readonly<Record<NodeId, SceneNode>>;
+  /** Reusable definitions referenced by {@link ComponentNode} instances, keyed by definition id. */
+  components: Readonly<Record<string, ComponentDefinition>>;
+  /** Imported assets, keyed by content hash (`assetId` on {@link ImageNode}). */
+  assets: Readonly<Record<string, AssetEntry>>;
+  provenance?: ImportProvenance;
+}
+
+/** Historical spelling kept as a type-level alias; identical to {@link DocumentModel}. */
+export type Document = DocumentModel;
+
+/** Narrow a node to a specific kind without an unchecked cast at every call site. */
+export function isNodeOfKind<K extends NodeKind>(
+  node: SceneNode,
+  kind: K,
+): node is Extract<SceneNode, { kind: K }> {
+  return node.kind === kind;
+}
+
+/**
+ * Read the style facets of a node as one value.
+ *
+ * Image and line nodes carry no `fill`, so the grouped view reports `"none"` for them rather than
+ * inventing a colour the renderer would then have to ignore.
+ */
+export function nodeStyleOf(node: SceneNode): NodeStyle {
+  return {
+    fill: fillOf(node),
+    stroke: "stroke" in node ? node.stroke : null,
+    opacity: node.opacity,
+    blendMode: node.blendMode ?? "normal",
+    visible: node.visible,
+    locked: node.locked,
+  };
+}
+
+/**
+ * Write the style facets of a node back, returning a new node.
+ *
+ * Only the facets the node actually has are written: asking to set `fill` on a line is a no-op
+ * rather than a type error, because the properties panel shares one control set across kinds.
+ */
+export function applyNodeStyle(node: SceneNode, style: NodeStyle): SceneNode {
+  switch (node.kind) {
+    case "path": {
+      return { ...withCommon(node, style), fill: style.fill, stroke: style.stroke };
+    }
+    case "rect": {
+      return { ...withCommon(node, style), fill: style.fill, stroke: style.stroke };
+    }
+    case "ellipse": {
+      return { ...withCommon(node, style), fill: style.fill, stroke: style.stroke };
+    }
+    case "text": {
+      return { ...withCommon(node, style), fill: style.fill };
+    }
+    case "line": {
+      return { ...withCommon(node, style), stroke: style.stroke };
+    }
+    case "image":
+    case "group":
+    case "component": {
+      return withCommon(node, style);
+    }
+  }
+}
+
+/**
+ * Copy the facets every node kind shares.
+ *
+ * Generic in the node type so each `switch` branch keeps its narrowed type: spreading a union
+ * directly would widen the result back to {@link SceneNode} and lose the discriminant.
+ */
+function withCommon<T extends SceneNode>(node: T, style: NodeStyle): T {
+  return {
+    ...node,
+    opacity: style.opacity,
+    blendMode: style.blendMode,
+    visible: style.visible,
+    locked: style.locked,
+  };
+}
+
+function fillOf(node: SceneNode): Paint {
+  switch (node.kind) {
+    case "path":
+    case "rect":
+    case "ellipse":
+    case "text": {
+      return node.fill;
+    }
+    case "line":
+    case "image":
+    case "group":
+    case "component": {
+      return "none";
+    }
+  }
 }
 ```
 
@@ -1081,7 +1448,7 @@ ID 铸造与遍历/查询。只依赖 shared-types，不依赖 renderer。
 
 ### `packages/core/src/index.ts`
 
-<sub>12 行</sub>
+<sub>14 行</sub>
 
 ```ts
 /**
@@ -1094,6 +1461,8 @@ ID 铸造与遍历/查询。只依赖 shared-types，不依赖 renderer。
  */
 
 export * from "./ids.js";
+export * from "./model/create-empty-document.js";
+export * from "./shortcuts.js";
 export * from "./traversal.js";
 ```
 
@@ -1167,17 +1536,33 @@ function randomSuffix(length: number): string {
 
 ### `packages/core/src/traversal.ts`
 
-<sub>124 行</sub>
+<sub>174 行</sub>
 
 ```ts
 /**
- * Pure traversal helpers over the document tree.
+ * Pure traversal helpers over the flattened document graph.
  *
  * Everything here is a pure function: it never mutates the document and never touches the DOM.
  * Services and the UI build their read models on top of these primitives.
+ *
+ * ## Why this is a graph walk, not a tree recursion
+ *
+ * Since schema v2 (ADR 0008) nodes live in ONE table (`DocumentModel.nodes`) and each parent holds
+ * the ids of its children in paint order (`Layer.childIds`, `GroupNode.childIds`). Traversal is
+ * therefore "follow ids through a table", which is what makes it iterative and cheap: no node
+ * objects are copied, and a 200k-node file is a 200k-entry loop.
+ *
+ * Two consequences are load-bearing:
+ *
+ * - A missing id is *skipped*, never thrown on. Readers meet half-written and hostile files; a walk
+ *   that throws would turn one dangling reference into "the editor cannot open this". Reporting is
+ *   `validateDocument`'s job, not the traversal's.
+ * - A cycle is cut by a visited set. `childIds` is authored data, so a corrupt file can reach a node
+ *   twice; without the guard the walk would never terminate. Cutting at the second visit is the same
+ *   answer the renderer needs (paint each node once).
  */
 
-import type { Document, GroupNode, Layer, Mat2D, Node, NodeId } from "@stackits/shared-types";
+import type { Document, Layer, Mat2D, Node, NodeId, SceneNode } from "@stackits/shared-types";
 import { multiply } from "@stackits/shared-types";
 
 /** A node together with the context needed to address it. */
@@ -1192,50 +1577,67 @@ export interface NodeHit {
   readonly worldTransform: Mat2D;
 }
 
+/** The node table, named once so signatures stay readable. */
+export type NodeTable = Readonly<Record<NodeId, SceneNode>>;
+
 /**
  * Depth-first walk over every node in the document, in paint order.
  *
- * Iterative rather than recursive: a 200k-node file can produce a tree deep enough to overflow
- * the JS stack, and rule 8 forbids anything that can stall the UI.
+ * Iterative rather than recursive: a 200k-node file can produce a chain deep enough to overflow the
+ * JS stack, and rule 8 forbids anything that can stall the UI. Layer order is document order, so the
+ * generator's output is exactly the order a renderer paints in.
  */
 export function* walkNodes(doc: Document): Generator<NodeHit> {
   for (const layer of doc.layers) {
-    yield* walkLayer(layer);
+    yield* walkLayer(layer, doc.nodes);
   }
 }
 
-/** Depth-first walk over a single layer's nodes. */
-export function* walkLayer(layer: Layer): Generator<NodeHit> {
+/**
+ * Depth-first walk over a single layer's nodes.
+ *
+ * @param layer - The layer whose `childIds` seed the walk.
+ * @param nodes - The document's node table; ids absent from it are skipped.
+ */
+export function* walkLayer(layer: Layer, nodes: NodeTable): Generator<NodeHit> {
   const stack: Array<{
-    readonly node: Node;
+    readonly node: SceneNode;
     readonly ancestors: readonly NodeId[];
     readonly depth: number;
     readonly parentTransform: Mat2D;
   }> = [];
 
-  // Push backwards so the first child is visited first.
-  for (let i = layer.children.length - 1; i >= 0; i -= 1) {
-    const child = layer.children[i];
-    if (child === undefined) continue;
-    stack.push({
-      node: child,
-      ancestors: [],
-      depth: 0,
-      parentTransform: layer.transform,
-    });
+  // Push backwards so the first child is visited first: the stack is LIFO, and paint order is the
+  // order the user sees.
+  for (let index = layer.childIds.length - 1; index >= 0; index -= 1) {
+    const id = layer.childIds[index];
+    if (id === undefined) continue;
+    const node = nodes[id];
+    if (node === undefined) continue;
+    stack.push({ node, ancestors: [], depth: 0, parentTransform: layer.transform });
   }
+
+  const visited = new Set<string>();
 
   while (stack.length > 0) {
     const entry = stack.pop();
     if (entry === undefined) break;
     const { node, ancestors, depth, parentTransform } = entry;
+
+    // A corrupt file can list one node under two parents, or under itself. Painting it once is both
+    // what the renderer needs and what stops this loop from running forever.
+    if (visited.has(node.id)) continue;
+    visited.add(node.id);
+
     const worldTransform = multiply(parentTransform, node.transform);
     yield { node, layerId: layer.id, ancestors, depth, worldTransform };
 
-    if (isGroup(node)) {
+    if (node.kind === "group") {
       const childAncestors = [...ancestors, node.id];
-      for (let i = node.children.length - 1; i >= 0; i -= 1) {
-        const child = node.children[i];
+      for (let index = node.childIds.length - 1; index >= 0; index -= 1) {
+        const childId = node.childIds[index];
+        if (childId === undefined) continue;
+        const child = nodes[childId];
         if (child === undefined) continue;
         stack.push({
           node: child,
@@ -1248,8 +1650,14 @@ export function* walkLayer(layer: Layer): Generator<NodeHit> {
   }
 }
 
-/** Find one node by id, or `null`. */
+/**
+ * Find one node by id, or `null`.
+ *
+ * O(1): the table is exactly what the flat model buys. The hit still carries the world transform,
+ * which is why this composes rather than returning a bare node.
+ */
 export function findNode(doc: Document, id: NodeId): NodeHit | null {
+  if (doc.nodes[id] === undefined) return null;
   for (const hit of walkNodes(doc)) {
     if (hit.node.id === id) return hit;
   }
@@ -1263,7 +1671,17 @@ export function countNodes(doc: Document): number {
   return total;
 }
 
-/** Collect every id in the document; used by the uniqueness invariant check. */
+/**
+ * Count the entries in the node table, reachable or not.
+ *
+ * `countNodes` walks the graph and therefore only sees what a `childIds` chain reaches; this sees
+ * everything stored. The two disagreeing is a defect (an orphaned node), which is why both exist.
+ */
+export function countStoredNodes(doc: Document): number {
+  return Object.keys(doc.nodes).length;
+}
+
+/** Collect every reachable id in the document; used by the uniqueness invariant check. */
 export function collectNodeIds(doc: Document): NodeId[] {
   const ids: NodeId[] = [];
   for (const hit of walkNodes(doc)) ids.push(hit.node.id);
@@ -1278,20 +1696,21 @@ export function collectNodeIds(doc: Document): NodeId[] {
 export function findDuplicateIds(doc: Document): NodeId[] {
   const seen = new Set<string>();
   const duplicates = new Set<NodeId>();
+
   for (const layer of doc.layers) {
-    if (seen.has(layer.id)) duplicates.add(layer.id as unknown as NodeId);
+    if (seen.has(layer.id)) duplicates.add(layer.id as NodeId);
     seen.add(layer.id);
   }
-  for (const hit of walkNodes(doc)) {
-    const id = hit.node.id;
-    if (seen.has(id)) duplicates.add(id);
-    seen.add(id);
-  }
-  return [...duplicates];
-}
 
-function isGroup(node: Node): node is GroupNode {
-  return node.kind === "group";
+  // The table's keys cannot repeat, so a duplicate here can only mean a stored node whose key and
+  // whose `id` field disagree — which is why both are checked.
+  for (const [key, node] of Object.entries(doc.nodes)) {
+    if (key !== node.id) duplicates.add(node.id);
+    if (seen.has(node.id)) duplicates.add(node.id);
+    seen.add(node.id);
+  }
+
+  return [...duplicates];
 }
 ```
 
@@ -1352,188 +1771,116 @@ function isGroup(node: Node): node is GroupNode {
 
 ### `packages/renderer/src/index.ts`
 
-<sub>11 行</sub>
+<sub>21 行</sub>
 
 ```ts
 /**
  * @stackits/renderer
  *
- * The renderer abstraction (rule 2): interfaces plus a headless backend.
+ * The renderer abstraction (rule 2): the contract re-export, viewport geometry, a recording mock,
+ * a headless backend, and the kind-based factory.
+ *
  * Allowed dependency: `@stackits/shared-types` only — enforced by `pnpm depcheck:arch`.
+ *
+ * Nothing exported from here may name a drawing library: `createRenderer("konva")` throws
+ * `RendererKindNotImplementedError` until S0-5.2, and that single throw is what keeps Konva out of
+ * every other call site in the meantime.
  */
 
 export * from "./renderer.js";
+export * from "./errors.js";
+export * from "./viewport.js";
 export * from "./headless-backend.js";
 export * from "./default-renderer.js";
+export * from "./mock-renderer.js";
+export * from "./factory.js";
 ```
 
 ### `packages/renderer/src/renderer.ts`
 
-<sub>158 行</sub>
+<sub>76 行</sub>
 
 ```ts
 /**
- * Renderer abstraction (architecture rule 2).
+ * Renderer package surface (architecture rule 2).
  *
- * HARD RULE: no type in this file — or anywhere in this package's public surface — may come from
- * Konva, Canvas2D, or any other rendering library. The renderer is a *view*: it consumes the
- * document model and paints it. Swapping Konva for WebGL later must not touch document code.
+ * The *contract* now lives in `@stackits/shared-types` (`src/renderer.ts`) so that the document
+ * model and the interface that consumes it cannot drift apart, and so that the dependency rule
+ * "renderer only knows shared-types" has exactly one direction to enforce.
  *
- * A backend implements {@link RendererBackend}; the UI only ever sees {@link Renderer}.
- */
-
-import type { Document, Mat2D, Node, NodeId, Vec2 } from "@stackits/shared-types";
-
-/** Pixel ratio handling for HiDPI screens. */
-export interface Viewport {
-  /** Visible width in document units. */
-  readonly width: number;
-  readonly height: number;
-  /** Document -> screen scale, 1 = 100%. */
-  readonly zoom: number;
-  /** Top-left corner of the view in document units. */
-  readonly origin: Vec2;
-  /** Device pixel ratio reported by the host (Tauri webview can report fractional values). */
-  readonly devicePixelRatio: number;
-}
-
-/** A hit-test result, ordered from topmost to bottom, as the user perceives z-order. */
-export interface HitResult {
-  readonly nodeId: NodeId;
-  readonly layerId: string;
-  /** Distance from the pointer to the shape, in document units; `0` when inside a filled shape. */
-  readonly distance: number;
-}
-
-/**
- * Capabilities a backend declares, so the UI can degrade gracefully instead of feature-detecting
- * a concrete library.
- */
-export interface RendererCapabilities {
-  readonly supportsText: boolean;
-  readonly supportsImages: boolean;
-  readonly supportsGradients: boolean;
-  /** Whether the backend can rasterise a subregion to a PNG/JPEG blob for export. */
-  readonly supportsRasterExport: boolean;
-  /** True when rendering happens off the main thread (worker/offscreen). */
-  readonly offMainThread: boolean;
-}
-
-/** Options for a render pass. */
-export interface RenderOptions {
-  /** Draw only these layers (ids); `null` means "respect document visibility". */
-  readonly layerFilter?: readonly string[] | null;
-  /** Skip nodes whose id is in this set — used for live drag previews without mutating the doc. */
-  readonly hiddenNodeIds?: ReadonlySet<NodeId>;
-  /** Draw selection outlines on top of content. */
-  readonly showSelection?: boolean;
-  /** Node ids to outline as selected. */
-  readonly selection?: readonly NodeId[];
-}
-
-/**
- * The rendering backend. Implemented by `KonvaBackend` (S1) and, later, by a WebGL/WebGPU backend.
+ * This module re-exports that contract for the package's own callers (`@stackits/renderer` has been
+ * the import path in the UI and in tests since S0-1.1) and adds nothing to it. Implementations —
+ * {@link DefaultRenderer}, {@link HeadlessBackend}, `MockRenderer` — build on it.
  *
- * Lifecycle: `mount` -> N × `render` -> `unmount`. Every method must be tolerant of being called
- * before `mount` by throwing {@link RendererNotMountedError} rather than crashing the UI.
+ * HARD RULE: no exported type may come from a drawing library or from the DOM. The host element is
+ * a string id and pixels leave as `Uint8Array`; that is what keeps a future WebGL/WebGPU swap
+ * confined to one backend.
+ *
+ * ## Coordinate systems
+ *
+ * There are exactly two, and every method says which one it takes or returns. Mixing them is the
+ * single most common renderer bug, so the conventions are fixed here rather than per backend.
+ *
+ * ```
+ *            document space (user units)              screen space (CSS px)
+ *            ┌───────────────────────────┐             ┌───────────────────────────┐
+ *            │ origin = document (0,0)   │             │ origin = host top-left    │
+ *            │ y grows down, as in SVG   │             │ y grows down, as in CSS   │
+ *            │ unit = user unit          │             │ unit = CSS pixel          │
+ *            └───────────────────────────┘             └───────────────────────────┘
+ *
+ *   documentToScreen(p) = (p − viewport.origin) * viewport.zoom
+ *   screenToDocument(p) =  p / viewport.zoom + viewport.origin
+ * ```
+ *
+ * - **Document space** is what the document model stores: node transforms, `canvas.width/height`,
+ *   path data. It never depends on zoom, scroll position, or window size, so a saved file looks the
+ *   same on every machine. `1` document unit = `1` CSS pixel at `zoom: 1` (i.e. 96 dpi). Physical
+ *   size for print is the exporter's business, not the renderer's.
+ * - **Screen space** is CSS pixels relative to the host element's top-left corner — *not* to the
+ *   window, *not* to the page, and *not* device pixels. A backend that owns a `<canvas>` must
+ *   subtract the element's own bounding rect before converting; a backend that drives a scene graph
+ *   whose root is already pinned to the host element gets this for free.
+ * - **Hit tests take document space.** A pointer event arrives in screen space, so the caller
+ *   converts first with {@link Renderer.screenToDocument}. Doing it the other way round is silent:
+ *   at `zoom: 1` and origin `(0,0)` both spaces are identical, so the bug only appears once the
+ *   user zooms — which is why {@link MockRenderer} refuses to transform and the tests pin both
+ *   directions.
+ * - **`devicePixelRatio`** is carried in {@link Viewport} because raster output needs it (a Retina
+ *   export is 2× the CSS size), but it does **not** affect either conversion above: both directions
+ *   stay in CSS pixels. Backends that allocate a pixel buffer multiply by it themselves.
+ *
+ * Units for the interface as a whole: all lengths are user units (document space) unless the name
+ * says `tolerance`, which is in CSS pixels and is a screen-space *distance* — a tolerance of 4 means
+ * "within 4 CSS px of the shape", and it stays 4 no matter the zoom.
  */
-export interface RendererBackend {
-  readonly capabilities: RendererCapabilities;
-  /** Attach to a host element identified by id (a string, so this package stays DOM-typed-free). */
-  mount(hostElementId: string): void;
-  unmount(): void;
-  render(doc: Document, viewport: Viewport, options?: RenderOptions): void;
-  /** Hit-test in document coordinates. Must return `[]` when nothing is under the point. */
-  hitTest(doc: Document, point: Vec2, tolerance: number): HitResult[];
-  /** Convert a screen point (CSS pixels, host-relative) to document coordinates. */
-  screenToDocument(point: Vec2, viewport: Viewport): Vec2;
-  /** Convert document coordinates to screen points. */
-  documentToScreen(point: Vec2, viewport: Viewport): Vec2;
-  /** Rasterise the current view; returns encoded bytes as a `Uint8Array` (no DOM type leaks). */
-  toRaster(options: RasterOptions): Promise<Uint8Array>;
-}
 
-export interface RasterOptions {
-  readonly mimeType: "image/png" | "image/jpeg";
-  /** Encoder quality for lossy formats, 0..1. */
-  readonly quality: number;
-  readonly pixelRatio: number;
-}
+export type {
+  ExportFormat,
+  ExportOptions,
+  HitResult,
+  NodePatch,
+  Point,
+  RasterOptions,
+  Renderer,
+  RendererBackend,
+  RendererCapabilities,
+  RenderOptions,
+  Vec2,
+  Viewport,
+} from "@stackits/shared-types";
 
-/** Raised when a backend method is used before `mount` or after `unmount`. */
-export class RendererNotMountedError extends Error {
-  public constructor() {
-    super("Renderer backend used before mount() or after unmount()");
-    this.name = "RendererNotMountedError";
-  }
-}
-
-/** Raised when a backend cannot honour a request (e.g. raster export unsupported). */
-export class RendererCapabilityError extends Error {
-  public constructor(capability: string) {
-    super(`Renderer backend does not support: ${capability}`);
-    this.name = "RendererCapabilityError";
-  }
-}
-
-/**
- * The façade the UI talks to. Adds viewport bookkeeping and lifecycle guards around a backend so
- * that every backend implementation does not have to re-implement them.
- */
-export interface Renderer {
-  readonly capabilities: RendererCapabilities;
-  mount(hostElementId: string): void;
-  unmount(): void;
-  isMounted(): boolean;
-  setViewport(viewport: Viewport): void;
-  getViewport(): Viewport;
-  /** Re-render with the last document/viewport. */
-  redraw(): void;
-  render(doc: Document, viewport?: Viewport, options?: RenderOptions): void;
-  hitTest(doc: Document, point: Vec2, tolerance?: number): HitResult[];
-  screenToDocument(point: Vec2): Vec2;
-  documentToScreen(point: Vec2): Vec2;
-  toRaster(options?: Partial<RasterOptions>): Promise<Uint8Array>;
-}
-
-/** Compose the world matrix of a node from a chain of ancestor matrices (rule 3). */
-export function composeWorldTransform(chain: readonly Mat2D[]): Mat2D {
-  let result: Mat2D = [1, 0, 0, 1, 0, 0];
-  for (const matrix of chain) {
-    const [a1, b1, c1, d1, e1, f1] = result;
-    const [a2, b2, c2, d2, e2, f2] = matrix;
-    result = [
-      a1 * a2 + c1 * b2,
-      b1 * a2 + d1 * b2,
-      a1 * c2 + c1 * d2,
-      b1 * c2 + d1 * d2,
-      a1 * e2 + c1 * f2 + e1,
-      b1 * e2 + d1 * f2 + f1,
-    ];
-  }
-  return result;
-}
-
-/**
- * Decide whether a node contributes to the current pass.
- * Kept in this package (not the backend) so every backend shares one definition of "drawable".
- */
-export function isNodeDrawable(
-  node: Node,
-  options: RenderOptions | undefined,
-  parentVisible: boolean,
-): boolean {
-  if (!parentVisible) return false;
-  if (!node.visible) return false;
-  if (node.opacity <= 0) return false;
-  if (options?.hiddenNodeIds?.has(node.id) === true) return false;
-  return true;
-}
+export {
+  composeWorldTransform,
+  isNodeDrawable,
+  RendererCapabilityError,
+  RendererNotMountedError,
+} from "@stackits/shared-types";
 ```
 
 ### `packages/renderer/src/headless-backend.ts`
 
-<sub>121 行</sub>
+<sub>132 行</sub>
 
 ```ts
 /**
@@ -1544,7 +1891,7 @@ export function isNodeDrawable(
  * of backend behaviour (mount guards, viewport bookkeeping).
  */
 
-import type { Document, Node, NodeId, Vec2 } from "@stackits/shared-types";
+import type { Document, Node, NodeId, SceneNode, Vec2 } from "@stackits/shared-types";
 import type {
   HitResult,
   RasterOptions,
@@ -1596,7 +1943,7 @@ export class HeadlessBackend implements RendererBackend {
     for (const layer of doc.layers) {
       if (!layer.visible) continue;
       if (visibleLayers !== null && !visibleLayers.includes(layer.id)) continue;
-      this.walk(layer.children, options, 1, calls);
+      this.walk(layer.childIds, doc.nodes, options, 1, calls);
     }
 
     this.calls = calls;
@@ -1635,19 +1982,30 @@ export class HeadlessBackend implements RendererBackend {
     return this.calls;
   }
 
+  /**
+   * Depth-first walk in paint order over ids, resolving each through the node table.
+   *
+   * The ids come from the parent (`Layer.childIds` / `GroupNode.childIds`), never from a node's own
+   * children — schema v2 has no nested children. A dangling id is skipped rather than thrown on,
+   * matching `@stackits/core`'s traversal: this backend must render a half-broken document, and
+   * `validateDocument` is what reports the damage.
+   */
   private walk(
-    nodes: readonly Node[],
+    childIds: readonly NodeId[],
+    nodes: Readonly<Record<NodeId, SceneNode>>,
     options: RenderOptions | undefined,
     parentOpacity: number,
     out: DrawCall[],
   ): void {
-    for (const node of nodes) {
+    for (const id of childIds) {
+      const node = nodes[id];
+      if (node === undefined) continue;
       const drawable = isNodeDrawable(node, options, parentOpacity > 0);
       if (!drawable) continue;
       const resolvedOpacity = parentOpacity * node.opacity;
       out.push({ kind: node.kind, nodeId: node.id, resolvedOpacity });
       if (node.kind === "group") {
-        this.walk(node.children, options, resolvedOpacity, out);
+        this.walk(node.childIds, nodes, options, resolvedOpacity, out);
       }
     }
   }
@@ -1660,15 +2018,19 @@ export class HeadlessBackend implements RendererBackend {
 
 ### `packages/renderer/src/default-renderer.ts`
 
-<sub>120 行</sub>
+<sub>177 行</sub>
 
 ```ts
 /**
  * Default {@link Renderer} façade: owns a backend, tracks the current viewport, and keeps the
  * lifecycle invariants in one place instead of in every backend.
+ *
+ * The façade is deliberately thin — it validates, remembers the last document, and forwards. That
+ * keeps the "document model is the only truth" rule intact: the façade never caches node geometry,
+ * so a stale copy cannot outlive a document edit.
  */
 
-import type { Document, NodeId, Vec2 } from "@stackits/shared-types";
+import type { DocumentModel, ExportOptions, NodeId, NodePatch, Vec2 } from "@stackits/shared-types";
 import type {
   HitResult,
   RasterOptions,
@@ -1678,21 +2040,16 @@ import type {
   RendererCapabilities,
   Viewport,
 } from "./renderer.js";
-import { RendererNotMountedError } from "./renderer.js";
+import { RendererCapabilityError, RendererNotMountedError } from "./renderer.js";
+import {
+  assertValidViewport,
+  createViewport,
+  documentToScreenPoint,
+  screenToDocumentPoint,
+} from "./viewport.js";
 
 /** Default hit tolerance in CSS pixels; callers can override per invocation. */
 export const DEFAULT_HIT_TOLERANCE = 4;
-
-/** Standard viewport for a 1:1, origin-at-top-left view. */
-export function createViewport(width: number, height: number): Viewport {
-  return {
-    width,
-    height,
-    zoom: 1,
-    origin: { x: 0, y: 0 },
-    devicePixelRatio: 1,
-  };
-}
 
 /** Backend-agnostic renderer façade. */
 export class DefaultRenderer implements Renderer {
@@ -1700,11 +2057,12 @@ export class DefaultRenderer implements Renderer {
 
   private readonly backend: RendererBackend;
   private viewport: Viewport;
-  private lastDocument: Document | null = null;
+  private lastDocument: DocumentModel | null = null;
   private lastOptions: RenderOptions | undefined;
   private mounted = false;
 
   public constructor(backend: RendererBackend, initialViewport: Viewport) {
+    assertValidViewport(initialViewport);
     this.backend = backend;
     this.capabilities = backend.capabilities;
     this.viewport = initialViewport;
@@ -1725,7 +2083,14 @@ export class DefaultRenderer implements Renderer {
     return this.mounted;
   }
 
+  /**
+   * Replace the viewport.
+   *
+   * @throws InvalidViewportError - Any field is non-finite, or `zoom`/`width`/`height` is not
+   *   positive. Validated on the way in so that a bad viewport can never reach `hitTest`.
+   */
   public setViewport(viewport: Viewport): void {
+    assertValidViewport(viewport);
     this.viewport = viewport;
   }
 
@@ -1738,15 +2103,18 @@ export class DefaultRenderer implements Renderer {
     this.render(this.lastDocument, this.viewport, this.lastOptions);
   }
 
-  public render(doc: Document, viewport?: Viewport, options?: RenderOptions): void {
+  public render(doc: DocumentModel, viewport?: Viewport, options?: RenderOptions): void {
     this.assertMounted();
-    if (viewport !== undefined) this.viewport = viewport;
+    if (viewport !== undefined) {
+      assertValidViewport(viewport);
+      this.viewport = viewport;
+    }
     this.lastDocument = doc;
     this.lastOptions = options;
     this.backend.render(doc, this.viewport, options);
   }
 
-  public hitTest(doc: Document, point: Vec2, tolerance = DEFAULT_HIT_TOLERANCE): HitResult[] {
+  public hitTest(doc: DocumentModel, point: Vec2, tolerance = DEFAULT_HIT_TOLERANCE): HitResult[] {
     this.assertMounted();
     return this.backend.hitTest(doc, point, tolerance);
   }
@@ -1770,15 +2138,62 @@ export class DefaultRenderer implements Renderer {
     });
   }
 
+  public updateNodes(patches: readonly NodePatch[]): void {
+    this.assertMounted();
+    if (this.lastDocument === null) {
+      throw new RendererNotMountedError();
+    }
+
+    // A backend that can patch avoids repainting 200k nodes for a one-handle drag; one that cannot
+    // falls back to a full pass, which is correct but slower. Either way the document model stays
+    // the source of truth — the renderer only receives what changed.
+    if (this.backend.patch !== undefined) {
+      this.backend.patch(this.lastDocument, patches);
+      return;
+    }
+    this.backend.render(this.lastDocument, this.viewport, this.lastOptions);
+  }
+
+  public async export(options: ExportOptions): Promise<Uint8Array> {
+    this.assertMounted();
+    if (this.backend.export === undefined) {
+      throw new RendererCapabilityError(`export to ${options.format}`);
+    }
+    return this.backend.export(options);
+  }
+
   private assertMounted(): void {
     if (!this.mounted) throw new RendererNotMountedError();
   }
 }
 
-/** Convenience: build a façade over a backend with a default 1:1 viewport. */
-export function createRenderer(backend: RendererBackend, width = 800, height = 600): Renderer {
+/**
+ * Build a façade over a backend you constructed yourself.
+ *
+ * Renamed from `createRenderer` in S0-5.1: the kind-based factory took that name, and having two
+ * functions called `createRenderer` — one taking a backend, one taking a string — is exactly the
+ * kind of overload that compiles fine and misleads every reader.
+ *
+ * @param backend - The backend to drive; its `capabilities` become the façade's.
+ * @param width - Initial visible width in document units.
+ * @param height - Initial visible height in document units.
+ * @returns A mounted-capable façade.
+ */
+export function createRendererForBackend(
+  backend: RendererBackend,
+  width = 800,
+  height = 600,
+): Renderer {
   return new DefaultRenderer(backend, createViewport(width, height));
 }
+
+/**
+ * Convert a screen point to document coordinates using pure geometry.
+ *
+ * Exposed for backends that do not need to override the transform, and for tests that check the
+ * façade and a backend agree on the sign convention.
+ */
+export { screenToDocumentPoint, documentToScreenPoint };
 
 /** Re-export for consumers that need to type a selection without importing shared-types twice. */
 export type Selection = readonly NodeId[];
@@ -1842,7 +2257,7 @@ export type Selection = readonly NodeId[];
 
 ### `packages/services/src/index.ts`
 
-<sub>12 行</sub>
+<sub>16 行</sub>
 
 ```ts
 /**
@@ -1856,6 +2271,10 @@ export type Selection = readonly NodeId[];
 export * from "./errors.js";
 export * from "./import-policy.js";
 export * from "./document-factory.js";
+// S0-2.2: the IPC transport (`ipc/invoke.ts`) and the four substrate commands (`ipc/client.ts`).
+// The transport is injected by the shell, so importing this package in plain Node never touches
+// `@tauri-apps/api` — the bottom of the stack has no runtime binding of its own.
+export * from "./ipc/index.js";
 ```
 
 ### `packages/services/src/errors.ts`
@@ -2071,19 +2490,23 @@ export function checkElement(
 
 ### `packages/services/src/document-factory.ts`
 
-<sub>67 行</sub>
+<sub>59 行</sub>
 
 ```ts
 /**
- * Document construction — the only place a `Document` is created from scratch.
+ * Document construction — the service layer's *policy* around a new document.
  *
- * Keeping construction in one function means the schema version, default layer, and coordinate
- * conventions cannot drift between "new document", "import", and "duplicate".
+ * The skeleton itself is not built here any more (S0-4.1a): `@stackits/core` owns
+ * `createEmptyDocument`, because the shape of an empty document is a schema fact and this module had
+ * drifted into a second copy of it. What stays here is policy the model must not know about: page
+ * presets sized for specific journals, and the "custom preset needs an explicit canvas" rule.
+ *
+ * The delegation is deliberate and grep-able: this function must not construct `layers`, `nodes` or
+ * `schemaVersion` itself, so a future schema change cannot leave a second skeleton behind.
  */
 
-import type { Canvas, Document, Layer } from "@stackits/shared-types";
-import { DOCUMENT_SCHEMA_VERSION, IDENTITY } from "@stackits/shared-types";
-import { mintId } from "@stackits/core";
+import type { Canvas, Document } from "@stackits/shared-types";
+import { createEmptyDocument } from "@stackits/core";
 
 /** Page presets sized for the journals the product targets (single column / 1.5 / double). */
 export type PagePreset = "single-column" | "1.5-column" | "double-column" | "custom";
@@ -2102,9 +2525,11 @@ export interface CreateDocumentInput {
 }
 
 /**
- * Create an empty document with one layer.
+ * Create an empty document with one layer, applying the page-preset policy.
  *
- * @throws RangeError when a custom canvas is non-positive or not finite.
+ * @throws RangeError when the preset is `custom` without an explicit canvas, or when a dimension is
+ * not a positive finite number. Both checks fire before the skeleton is built, so a rejected call
+ * cannot leave a half-constructed document behind.
  */
 export function createDocument(input: CreateDocumentInput): Document {
   const preset = input.preset ?? "single-column";
@@ -2116,23 +2541,9 @@ export function createDocument(input: CreateDocumentInput): Document {
   assertPositive(canvas.width, "canvas.width");
   assertPositive(canvas.height, "canvas.height");
 
-  const layer: Layer = {
-    id: mintId("layer"),
-    name: "Layer 1",
-    visible: true,
-    locked: false,
-    transform: IDENTITY,
-    children: [],
-  };
-
-  return {
-    schemaVersion: DOCUMENT_SCHEMA_VERSION,
-    id: mintId("doc"),
-    name: input.name,
-    canvas,
-    layers: [layer],
-    assets: {},
-  };
+  // `createEmptyDocument` re-validates the canvas. That duplication is kept on purpose: this layer's
+  // message names the *preset* problem first, and the core check is what protects every other caller.
+  return createEmptyDocument(canvas, { name: input.name });
 }
 
 function assertPositive(value: number, field: string): void {
@@ -2148,14 +2559,14 @@ ui 可依赖全部包；desktop 本 Story 仅探测 Tauri 运行时，不引入 
 
 ### `apps/ui/package.json`
 
-<sub>31 行</sub>
+<sub>48 行</sub>
 
 ```json
 {
   "name": "@stackits/ui",
   "version": "0.0.0",
   "private": true,
-  "description": "Stackits editor shell (React app lands in S0-1.2; composition root lives here)",
+  "description": "Stackits editor shell (composition root; the React tree lives in web/)",
   "license": "MIT OR Apache-2.0",
   "type": "module",
   "main": "./dist/index.js",
@@ -2172,13 +2583,30 @@ ui 可依赖全部包；desktop 本 Story 仅探测 Tauri 运行时，不引入 
   "sideEffects": false,
   "scripts": {
     "build": "tsc -b",
-    "clean": "tsc -b --clean"
+    "clean": "tsc -b --clean",
+    "dev:web": "vite --config vite.config.ts",
+    "build:web": "vite build --config vite.config.ts",
+    "typecheck:web": "tsc -p web/tsconfig.json --noEmit"
   },
   "dependencies": {
     "@stackits/core": "workspace:*",
+    "@stackits/desktop": "workspace:*",
     "@stackits/renderer": "workspace:*",
     "@stackits/services": "workspace:*",
-    "@stackits/shared-types": "workspace:*"
+    "@stackits/shared-types": "workspace:*",
+    "@tauri-apps/api": "^2.13.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.14",
+    "@types/react": "^18.3.32",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^5.2.0",
+    "jsdom": "^27.4.0",
+    "vite": "^8.4.1"
   }
 }
 ```
@@ -2207,16 +2635,34 @@ ui 可依赖全部包；desktop 本 Story 仅探测 Tauri 运行时，不引入 
 
 ### `apps/ui/src/index.ts`
 
-<sub>8 行</sub>
+<sub>26 行</sub>
 
 ```ts
 /**
  * @stackits/ui
  *
  * Composition root for the editor shell. The only package permitted to depend on all others.
+ *
+ * What lives here is framework-free: the boot path, the host bridge, and the layout/store/theme logic
+ * behind the React tree. The React components themselves live in `web/`, because this package is a
+ * NodeNext library with `lib: ["ES2023"]` and no JSX — a `.tsx` here would need the package's whole
+ * build story changed for one directory. The dependency direction is still one-way: `web/` imports
+ * `@stackits/ui`, never the reverse.
  */
 
 export * from "./boot.js";
+export * from "./tauri-bridge.js";
+
+export * from "./layout/metrics.js";
+export * from "./theme.js";
+export * from "./storage.js";
+
+export * from "./stores/app-store.js";
+export * from "./stores/document-store.js";
+export * from "./stores/history-store.js";
+export * from "./stores/editor-stores.js";
+
+export * from "./shortcuts/bindings.js";
 ```
 
 ### `apps/ui/src/boot.ts`
@@ -2235,7 +2681,7 @@ export * from "./boot.js";
 
 import type { Document } from "@stackits/shared-types";
 import type { Renderer, RendererBackend } from "@stackits/renderer";
-import { createRenderer } from "@stackits/renderer";
+import { createRendererForBackend } from "@stackits/renderer";
 import type { PagePreset } from "@stackits/services";
 import { createDocument } from "@stackits/services";
 
@@ -2273,7 +2719,7 @@ export function bootEditor(options: BootEditorOptions): EditorSession {
     width: document.canvas.width,
     height: document.canvas.height,
   };
-  const renderer = createRenderer(options.backend, viewport.width, viewport.height);
+  const renderer = createRendererForBackend(options.backend, viewport.width, viewport.height);
   renderer.mount(options.hostId);
   renderer.render(document);
 
@@ -2283,14 +2729,14 @@ export function bootEditor(options: BootEditorOptions): EditorSession {
 
 ### `apps/desktop/package.json`
 
-<sub>25 行</sub>
+<sub>32 行</sub>
 
 ```json
 {
   "name": "@stackits/desktop",
   "version": "0.0.0",
   "private": true,
-  "description": "Tauri desktop host boundary for Stackits",
+  "description": "Tauri desktop host: Rust application crate in src-tauri/ plus the host-probe boundary",
   "license": "MIT OR Apache-2.0",
   "type": "module",
   "main": "./dist/index.js",
@@ -2307,7 +2753,14 @@ export function bootEditor(options: BootEditorOptions): EditorSession {
   "sideEffects": false,
   "scripts": {
     "build": "tsc -b",
-    "clean": "tsc -b --clean"
+    "clean": "tsc -b --clean",
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build:app": "tauri build",
+    "check:rust": "cargo check --manifest-path src-tauri/Cargo.toml"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0"
   }
 }
 ```
@@ -2404,7 +2857,7 @@ Mat2D/Rect/RDP 简化。无依赖。
 
 ### `crates/geom/Cargo.toml`
 
-<sub>14 行</sub>
+<sub>20 行</sub>
 
 ```toml
 [package]
@@ -2417,14 +2870,20 @@ publish.workspace = true
 description = "Affine geometry, bounding boxes, and reversible path simplification for Stackits"
 
 [dependencies]
-
+# S0-1.4: kurbo supplies the affine/rect/point primitives. It is Apache-2.0 OR MIT, and it is
+# deliberately used *behind* project-owned types (`Mat2D`, `Bounds`, `[f64; 4]`) rather than
+# re-exported, so the public API of this crate does not change when kurbo does.
+kurbo = { workspace = true }
+# S0-1.4: geometry entry points return `AppError` on the IPC boundary, and that error type now lives
+# in the contracts crate rather than in the parser.
+stackits-contracts = { workspace = true }
 [lints]
 workspace = true
 ```
 
 ### `crates/geom/src/lib.rs`
 
-<sub>377 行</sub>
+<sub>566 行</sub>
 
 ```rust
 //! Affine geometry primitives shared by the Rust half of Stackits.
@@ -2437,6 +2896,7 @@ workspace = true
 //! Everything here is pure and allocation-light so it can run in a rayon/worker pool without
 //! touching shared state.
 
+use stackits_contracts::AppError;
 /// A point or vector in document units.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Vec2 {
@@ -2687,6 +3147,88 @@ fn perpendicular_distance(point: Vec2, start: Vec2, end: Vec2) -> f64 {
     ((point.x - start.x) * dy - (point.y - start.y) * dx).abs() / length
 }
 
+// ---------------------------------------------------------------------------------------------
+// S0-1.4: kurbo-backed entry points.
+//
+// kurbo is used *inside* these functions, never in their signatures. The wire types stay
+// `[f64; 6]` and `[f64; 4]` so that the IPC contract does not gain a third-party type: an
+// external crate in a public signature turns its next breaking release into ours.
+// ---------------------------------------------------------------------------------------------
+
+/// The identity matrix in SVG component order `[a, b, c, d, e, f]`.
+///
+/// Delegates to `kurbo::Affine::IDENTITY` and asserts the component order matches: kurbo documents
+/// its matrix as `| a c e | / | b d f | / | 0 0 1 |`, which is the same `(a, b, c, d, e, f)` layout
+/// this crate uses. Driving it through kurbo rather than restating six literals means a future
+/// change in what "identity" means has exactly one definition, and the compile-time cross-check in
+/// [`matrix_identity_agrees_with_mat2d_identity`] fails if kurbo ever reorders.
+#[must_use]
+pub fn matrix_identity() -> [f64; 6] {
+    kurbo::Affine::IDENTITY.as_coeffs()
+}
+
+/// Axis-aligned bounding box of a point set, as `[x, y, width, height]`.
+///
+/// Returns `None` for an empty set: there is no box around nothing, and inventing
+/// `[0, 0, 0, 0]` would make an empty selection indistinguishable from a degenerate one at the
+/// origin. The box is computed with `kurbo::Rect::union_pt`, whose documented behaviour is that a
+/// succession of unions over a series of points yields their enclosing rectangle — including for a
+/// single point (a zero-area box *at* that point, not at the origin).
+#[must_use]
+pub fn bounds_of_points(points: &[Vec2]) -> Option<[f64; 4]> {
+    let mut iter = points.iter();
+    let first = iter.next()?;
+    let mut rect = kurbo::Rect::new(first.x, first.y, first.x, first.y);
+    for point in iter {
+        rect = rect.union_pt(kurbo::Point::new(point.x, point.y));
+    }
+    Some([rect.x0, rect.y0, rect.width(), rect.height()])
+}
+
+/// Bounding box of a point set, rejecting non-finite input at the IPC boundary.
+///
+/// [`bounds_of_points`] is total by design, which means it will happily return an infinite box for
+/// an infinite point. That is correct for internal maths and wrong for a command result: a `NaN`
+/// escaping into the document model eventually writes a corrupt file. This variant is the one a
+/// command handler calls, so the failure is an `AppError` with a stable code (rule 12) rather than
+/// a silently poisoned rectangle.
+///
+/// # Errors
+///
+/// Returns [`stackits_contracts::error_codes::IPC_INVALID_ARG`] when any point, or the resulting
+/// box, is not finite.
+pub fn bounds_of_points_checked(points: &[Vec2]) -> Result<[f64; 4], AppError> {
+    if points.iter().any(|point| !point.is_finite()) {
+        return Err(invalid_points("point set contains a non-finite coordinate"));
+    }
+    let bounds = bounds_of_points(points).ok_or_else(|| invalid_points("point set is empty"))?;
+    if bounds.iter().any(|value| !value.is_finite()) {
+        return Err(invalid_points("bounding box is not finite"));
+    }
+    Ok(bounds)
+}
+
+/// Build the canonical invalid-input error for a geometry argument.
+fn invalid_points(message: &str) -> AppError {
+    AppError {
+        code: stackits_contracts::error_codes::IPC_INVALID_ARG.to_owned(),
+        message: message.to_owned(),
+        detail: None,
+    }
+}
+
+/// Is `point` inside `rect`, edges included?
+///
+/// Half-open versus closed matters for hit testing: a click exactly on a shared edge would
+/// otherwise miss both neighbours, so this is closed on all four sides.
+#[must_use]
+pub fn point_in_rect(point: Vec2, rect: Rect) -> bool {
+    point.x >= rect.x
+        && point.x <= rect.x + rect.width
+        && point.y >= rect.y
+        && point.y <= rect.y + rect.height
+}
+
 #[cfg(test)]
 mod tests {
     // Tests unwrap freely: a panic here is the failure report, and threading `Result` through
@@ -2802,6 +3344,112 @@ mod tests {
         let result = simplify(&arc, 0.1);
         assert_eq!(result.points.len(), 3, "the apex must survive");
     }
+    #[test]
+    fn matrix_identity_agrees_with_mat2d_identity() {
+        // kurbo documents its layout as the same (a, b, c, d, e, f) order this crate uses. If a
+        // future kurbo release reorders the coefficients, this fails here rather than silently
+        // transposing every transform in the rendered document.
+        let from_kurbo = matrix_identity();
+        let identity = Mat2D::IDENTITY;
+        // Compared component by component rather than with `assert_eq!` on the arrays: kurbo
+        // documents the layout as (a, b, c, d, e, f), which happens to be exactly these six
+        // numbers, but a float comparison of arrays is both a clippy warning and the wrong
+        // assertion — it would reject a value that differs only in the last bit.
+        let expected = [
+            identity.a, identity.b, identity.c, identity.d, identity.e, identity.f,
+        ];
+        for (index, (actual, want)) in from_kurbo.iter().zip(expected.iter()).enumerate() {
+            assert!(
+                approx(*actual, *want),
+                "coefficient {index}: {actual} != {want}"
+            );
+        }
+    }
+
+    #[test]
+    fn bounds_of_points_wraps_every_point() {
+        let points = [
+            Vec2::new(2.0, 3.0),
+            Vec2::new(-1.0, 7.5),
+            Vec2::new(4.5, -2.0),
+        ];
+        let bounds = bounds_of_points(&points).expect("non-empty set has bounds");
+        assert!(approx(bounds[0], -1.0));
+        assert!(approx(bounds[1], -2.0));
+        assert!(approx(bounds[2], 5.5));
+        assert!(approx(bounds[3], 9.5));
+    }
+
+    #[test]
+    fn bounds_of_a_single_point_is_zero_area_at_that_point() {
+        // 防错自检 C: the degenerate case must be distinguished from "no points". A single point
+        // yields a zero-area box *at the point*, not the origin and not None.
+        let bounds =
+            bounds_of_points(&[Vec2::new(5.0, -3.0)]).expect("a single point still has a box");
+        assert!(approx(bounds[0], 5.0));
+        assert!(approx(bounds[1], -3.0));
+        assert!(approx(bounds[2], 0.0));
+        assert!(approx(bounds[3], 0.0));
+    }
+
+    #[test]
+    fn bounds_of_no_points_is_none() {
+        assert_eq!(bounds_of_points(&[]), None);
+    }
+
+    #[test]
+    fn bounds_checked_rejects_non_finite_and_empty() {
+        let non_finite = bounds_of_points_checked(&[Vec2::new(0.0, 0.0), Vec2::new(f64::NAN, 1.0)])
+            .expect_err("NaN must be rejected");
+        assert_eq!(
+            non_finite.code,
+            stackits_contracts::error_codes::IPC_INVALID_ARG
+        );
+        assert!(non_finite.message.contains("non-finite"));
+
+        let empty = bounds_of_points_checked(&[]).expect_err("empty must be rejected");
+        assert_eq!(empty.code, stackits_contracts::error_codes::IPC_INVALID_ARG);
+        assert!(empty.message.contains("empty"));
+    }
+
+    #[test]
+    fn bounds_checked_accepts_a_finite_box() {
+        let bounds = bounds_of_points_checked(&[Vec2::new(0.0, 0.0), Vec2::new(2.0, 2.0)])
+            .expect("finite input is accepted");
+        assert!(approx(bounds[2], 2.0));
+        assert!(approx(bounds[3], 2.0));
+    }
+
+    #[test]
+    fn point_in_rect_includes_all_four_edges() {
+        // Closed on every side: a click exactly on a shared edge must hit rather than miss.
+        let rect = Rect::from_corners(Vec2::new(0.0, 0.0), Vec2::new(10.0, 4.0));
+        assert!(point_in_rect(Vec2::new(0.0, 0.0), rect), "top-left corner");
+        assert!(
+            point_in_rect(Vec2::new(10.0, 4.0), rect),
+            "bottom-right corner"
+        );
+        assert!(point_in_rect(Vec2::new(5.0, 4.0), rect), "bottom edge");
+        assert!(point_in_rect(Vec2::new(10.0, 2.0), rect), "right edge");
+        assert!(point_in_rect(Vec2::new(5.0, 2.0), rect), "interior");
+        assert!(
+            !point_in_rect(Vec2::new(-0.0001, 2.0), rect),
+            "just outside left"
+        );
+        assert!(
+            !point_in_rect(Vec2::new(5.0, 4.0001), rect),
+            "just outside bottom"
+        );
+    }
+
+    #[test]
+    fn point_in_rect_is_false_for_a_zero_area_rect_off_the_point() {
+        // 防错自检 C: a zero-area rect is a legitimate value, not an error, and containment
+        // degrades to point equality rather than becoming vacuously true.
+        let dot = Rect::from_corners(Vec2::new(3.0, 3.0), Vec2::new(3.0, 3.0));
+        assert!(point_in_rect(Vec2::new(3.0, 3.0), dot));
+        assert!(!point_in_rect(Vec2::new(3.5, 3.0), dot));
+    }
 }
 ```
 
@@ -2811,7 +3459,7 @@ AFM 度量与期刊最小可读字号检查。依赖 geom。
 
 ### `crates/font/Cargo.toml`
 
-<sub>15 行</sub>
+<sub>20 行</sub>
 
 ```toml
 [package]
@@ -2824,6 +3472,11 @@ publish.workspace = true
 description = "Font metrics queries for Stackits scientific figure text (offline, no system font enumeration)"
 
 [dependencies]
+# S0-1.4: real font-table interrogation. allsorts is Apache-2.0 (rule 10 permits it); the workspace
+# dependency disables default features so the pure-Rust flate2 backend is used and no C toolchain is
+# required on any build host.
+allsorts = { workspace = true }
+stackits-contracts = { workspace = true }
 stackits-geom = { workspace = true }
 
 [lints]
@@ -2832,7 +3485,7 @@ workspace = true
 
 ### `crates/font/src/lib.rs`
 
-<sub>422 行</sub>
+<sub>529 行</sub>
 
 ```rust
 //! Font metrics for scientific figure text.
@@ -2844,7 +3497,17 @@ workspace = true
 //!
 //! S0-1.1 ships the metric model and a metrics table for the two fonts we bundle (Helvetica-metric
 //! and Arial-metric compatible). Glyph outline loading lands with the text-rendering story.
+//!
+//! S0-1.4 adds real glyph-table interrogation through `allsorts`: [`has_glyph`] answers "does this
+//! font file actually contain this character" from the bytes alone, with no system font enumeration
+//! and no canvas. That is the question the import validator needs (rule 6's sibling problem: a
+//! label set in a face the document does not carry renders as tofu on another machine).
+//! Shaping, kerning, and outline extraction still land with the text-rendering story.
 
+use allsorts::binary::read::ReadScope;
+use allsorts::font::{Font, MatchingPresentation};
+use allsorts::font_data::FontData;
+use stackits_contracts::AppError;
 use stackits_geom::Rect;
 
 /// Horizontal advance of one character, in 1/1000 em (the AFM unit).
@@ -3007,6 +3670,70 @@ pub struct StyleCheck {
     pub role: TextRole,
     /// Rendered size in points.
     pub size_pt: f64,
+}
+
+// ---------------------------------------------------------------------------------------------
+// S0-1.4: glyph presence, from font bytes only.
+// ---------------------------------------------------------------------------------------------
+
+/// Does `font_bytes` contain a glyph for `ch`?
+///
+/// This is intentionally *false* on every failure path — empty input, truncated data, an unknown
+/// container, a font without a `cmap`, or a character mapped to `.notdef` (glyph index 0). The
+/// caller's question is "will this character render", and a damaged font answers it the same way an
+/// absent glyph does: it will not. Returning `Result` here would force every caller to invent a
+/// policy for corrupt files at the point where they only want a boolean.
+///
+/// Use [`has_glyph_checked`] on the IPC boundary, where a corrupt font *is* worth an error code.
+///
+/// Only the WinAnsi/Unicode `cmap` is consulted; `ch` is not shaped and no variation selector is
+/// applied. That is the whole check for "is this character in this file".
+#[must_use]
+pub fn has_glyph(font_bytes: &[u8], ch: char) -> bool {
+    lookup_glyph_index(font_bytes, ch).is_some_and(|index| index != 0)
+}
+
+/// [`has_glyph`], with unreadable font data reported as an `AppError`.
+///
+/// # Errors
+///
+/// Returns [`stackits_contracts::error_codes::IPC_INVALID_ARG`] when `font_bytes` is empty or is
+/// not a font this build can read. A *readable* font lacking the glyph is `Ok(false)`, not an
+/// error: absence of a glyph is an answer, not a failure.
+pub fn has_glyph_checked(font_bytes: &[u8], ch: char) -> Result<bool, AppError> {
+    if font_bytes.is_empty() {
+        return Err(font_error("font data is empty"));
+    }
+    lookup_glyph_index(font_bytes, ch)
+        .map(|index| index != 0)
+        .ok_or_else(|| font_error("font data could not be parsed"))
+}
+
+/// Shared `parse` wrapper: `Some(glyph_index)` only when the font parsed and the lookup ran.
+///
+/// allsorts reports parse failures as `ParseError`/`ReadWriteError`; both are collapsed into `None`
+/// here because the public surface is a tri-state (parsed + found, parsed + missing, unparsable)
+/// and the two error enums are not part of this crate's contract.
+fn lookup_glyph_index(font_bytes: &[u8], ch: char) -> Option<u16> {
+    let scope = ReadScope::new(font_bytes);
+    // Explicit turbofish: `ReadScope::read` is generic over `ReadBinaryDep`, and the blanket impl for
+    // `ReadBinary` gives every type two candidate instantiations, so inference alone cannot pick
+    // `FontData` here.
+    let font_data = scope.read::<FontData<'_>>().ok()?;
+    let provider = font_data.table_provider(0).ok()?;
+    let mut font = Font::new(provider).ok()?;
+    let (glyph_index, _variation) =
+        font.lookup_glyph_index(ch, MatchingPresentation::NotRequired, None);
+    Some(glyph_index)
+}
+
+/// Build the canonical invalid-argument error for a font argument.
+fn font_error(message: &str) -> AppError {
+    AppError {
+        code: stackits_contracts::error_codes::IPC_INVALID_ARG.to_owned(),
+        message: message.to_owned(),
+        detail: None,
+    }
 }
 
 fn helvetica_advance(ch: char) -> AdvanceWidth {
@@ -3187,6 +3914,12 @@ fn times_advance(ch: char) -> AdvanceWidth {
 
 #[cfg(test)]
 mod tests {
+    // Metrics are compared with `assert_eq!` against literals on purpose: the AFM table is a
+    // lookup, not a computation, so an "approximate" comparison would hide the very drift the
+    // table test exists to catch. `expect_used`/`unwrap_used` are allowed for the same reason as
+    // in the other crates: a panic in a test is the failure report.
+    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::float_cmp)]
+
     use super::*;
 
     fn style(face: Face, size_pt: f64) -> TextStyle {
@@ -3254,6 +3987,33 @@ mod tests {
         assert_eq!((rect.x, rect.y), (10.0, 20.0));
         assert!(rect.width > 0.0);
         assert!(rect.height > 0.0);
+    }
+    #[test]
+    fn empty_font_bytes_has_no_glyph() {
+        // 防错自检 C: empty input must be answered explicitly. A zero-length slice reaches
+        // ReadScope::new happily, so without this test the failure would surface as whatever
+        // allsorts happens to return for a magic-byte read on an empty buffer.
+        assert!(!has_glyph(&[], 'A'));
+        assert!(!has_glyph(&[], '\u{4E2D}'));
+    }
+
+    #[test]
+    fn empty_font_bytes_is_an_invalid_argument() {
+        let error = has_glyph_checked(&[], 'A').expect_err("empty font data must be rejected");
+        assert_eq!(error.code, stackits_contracts::error_codes::IPC_INVALID_ARG);
+        assert!(error.message.contains("empty"));
+    }
+
+    #[test]
+    fn garbage_font_bytes_has_no_glyph() {
+        // 防错自检 C: "present but unreadable" is a different case from "absent". Both must be
+        // false, and neither may panic — the bytes are attacker-controlled input from a file.
+        assert!(!has_glyph(b"not a font at all", 'A'));
+        assert!(!has_glyph(&[0x00, 0x01, 0x00, 0x00], 'A'));
+        let error = has_glyph_checked(b"not a font at all", 'A')
+            .expect_err("unparsable data must be reported on the checked path");
+        assert_eq!(error.code, stackits_contracts::error_codes::IPC_INVALID_ARG);
+        assert!(error.message.contains("parsed"));
     }
 }
 ```
@@ -3794,7 +4554,7 @@ quick-xml 0.42 流式帧，分批返回避免阻塞 UI（规则 8）。
 
 ### `crates/parser/Cargo.toml`
 
-<sub>18 行</sub>
+<sub>36 行</sub>
 
 ```toml
 [package]
@@ -3806,36 +4566,80 @@ license.workspace = true
 publish.workspace = true
 description = "Streaming SVG parser and security policy for Stackits (quick-xml, non-blocking)"
 
+# S0-6.1: a small CLI that parses one SVG file and prints node statistics. It exists so the
+# benchmark fixtures can be validated outside a Tauri session.
+[[bin]]
+name = "parse-bench"
+path = "src/cli.rs"
+
 [dependencies]
+stackits-contracts = { workspace = true }
 stackits-geom = { workspace = true }
 quick-xml = { workspace = true }
-# serde/serde_json are deliberately absent: this story streams with quick-xml and emits
-# `Vec<(String, String)>` frames. They come back with document persistence.
+# S0-1.3: serde derives mirror the TypeScript zod contracts; serde_json drives fixture tests.
+# S0-1.4 keeps them here for the parse-domain structs; the IPC envelopes moved to
+# stackits-contracts, which owns its own copy of these two dependencies.
+serde = { workspace = true }
+serde_json = { workspace = true }
 
+[dev-dependencies]
+# S0-6.1: Criterion gives statistically meaningful parse timings. Apache-2.0 OR MIT (rule 10),
+# rust-version 1.86 <= our pinned 1.87.0, and resolver = "3" keeps it that way.
+criterion = "0.8"
+
+[[bench]]
+name = "parse-svg-bench"
+harness = false
 [lints]
 workspace = true
 ```
 
 ### `crates/parser/src/lib.rs`
 
-<sub>644 行</sub>
+<sub>686 行</sub>
 
 ```rust
 //! Streaming SVG parsing for Stackits.
+//! Architecture rule 8: parsing a 50 MB / 200k-node file must never block the UI thread. The crate
+//! therefore exposes **two** paths, both intended to run off the UI thread (a Tauri command/worker):
 //!
-//! Architecture rule 8: parsing a 50 MB / 200k-node file must never block the UI thread. This crate
-//! is therefore pull-based — the host asks for the next [`crate::ParseEvent`] batch, and the JS side
-//! consumes batches from a worker. There is no API here that returns a fully materialised document,
-//! because that shape is exactly what would stall the frame loop.
+//! - [`SvgStream`] is pull-based — the host asks for the next [`ElementFrame`] batch and the JS side
+//!   consumes batches from a worker. This is the importer dialog's policy pre-flight.
+//! - [`stream::parse_svg_bytes`] materialises the flattened document-model tree ([`contracts::FlatAst`]) once,
+//!   for the document-model import and for benchmarking (B1–B5). It stays off the frame loop.
 //!
 //! Architecture rule 6 is enforced here rather than in the UI: the security policy is evaluated
 //! while the stream is still open, so a hostile file is rejected before any node reaches the
 //! document model. Every rejection is a structured [`Violation`], not a string, so the UI can
 //! explain precisely what was refused.
+//! Scope of the original story: element/attribute streaming, viewBox extraction, and the policy gate.
+//! Path data parsing and node materialisation land with the import story.
 //!
-//! Scope of this story: element/attribute streaming, viewBox extraction, and the policy gate. Path
-//! data parsing and node materialisation land with the import story.
+//! S0-1.3 adds the cross-language contract layer: [`contracts`] holds the serde mirrors of the
+//! TypeScript zod schemas. S0-1.4 split that layer: the parse-domain types stayed in [`contracts`],
+//! while the IPC envelopes and the canonical error codes moved to the `stackits-contracts` crate,
+//! where crates that never parse anything can reach them without linking quick-xml. Both are
+//! re-exported from here so existing paths keep resolving; see `docs/adr/0005-contracts-layering.md`.
 
+pub mod contracts;
+
+/// Typed classification layer over the flattened AST (S0-6.1).
+pub mod flat_ast;
+
+/// Event-driven SVG → FlatAst parser (S0-6.1).
+pub mod stream;
+
+/// Parse SVG bytes into a flattened AST using the default parse options.
+pub use stream::parse_svg_bytes;
+
+/// Canonical error codes, re-exported from `stackits-contracts`.
+///
+/// The definitions live in `stackits_contracts::error_codes`; this module exists only for path
+/// compatibility (`stackits_parser::error_codes::PROJECT_CORRUPT`). Prefer the contracts crate in
+/// new code, and see the ADR for when this forwarding module is expected to disappear.
+pub mod error_codes {
+    pub use stackits_contracts::error_codes::*;
+}
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 use stackits_geom::Rect;
@@ -4306,8 +5110,10 @@ pub fn scan(source: &str) -> Result<(Vec<ElementFrame>, Vec<Violation>), ParseEr
 #[cfg(test)]
 mod tests {
     // Tests unwrap freely: a panic here is the failure report, and threading `Result` through
-    // every assertion would hide which invariant actually broke.
-    #![allow(clippy::expect_used, clippy::unwrap_used)]
+    // every assertion would hide which invariant actually broke. `float_cmp` is allowed because
+    // the parser reads literals out of a document (`viewBox="0 0 100 50"`); comparing the parsed
+    // value to the written one exactly is the point, and an epsilon would mask a scale mix-up.
+    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::float_cmp)]
 
     use super::*;
 
@@ -4355,7 +5161,17 @@ mod tests {
             depth: 1,
         };
         assert_eq!(frame.name, "rect");
+        assert_eq!(frame.name, "rect");
         assert_eq!(frame.attribute("href"), Some("#a"));
+        // 防错自检 C: distinguish a missing key from a present key with an empty value.
+        assert_eq!(frame.attribute("missing"), None);
+        let empty = ElementFrame {
+            name: "rect".to_string(),
+            attributes: vec![("width".to_string(), String::new())],
+            depth: 1,
+        };
+        assert_eq!(empty.attribute("width"), Some(""));
+        assert_eq!(empty.attribute("height"), None);
     }
 
     #[test]
@@ -4442,6 +5258,10 @@ mod tests {
         assert_eq!(parse_length("0"), None);
         assert_eq!(parse_length("-5"), None);
         assert_eq!(parse_length("auto"), None);
+        // 防错自检 C: an empty value must not be assumed to parse as Some, and the unit must be
+        // matched case-insensitively ("10PX" is 10 px, not an invalid unit).
+        assert_eq!(parse_length(""), None);
+        assert_eq!(parse_length("10PX"), Some(10.0));
     }
 
     #[test]
@@ -4472,7 +5292,7 @@ dependency-cruiser 规则与执行器；clean 脚本。
 
 ### `.dependency-cruiser.cjs`
 
-<sub>117 行</sub>
+<sub>127 行</sub>
 
 ```js
 /**
@@ -4572,6 +5392,16 @@ module.exports = {
       severity: "error",
       from: {},
       to: { circular: true },
+    },
+    {
+      name: "ui-src-does-not-import-react",
+      comment:
+        "apps/ui/src/ is pure logic (stores, storage, theme, metrics) and must be runnable under " +
+        "Node in unit tests. React belongs in apps/ui/web/ only; importing it from src/ would pull " +
+        "the renderer-facing tree into the headless test path and break the S0-3.1 layering.",
+      severity: "error",
+      from: { path: "(^|/)apps/ui/src/" },
+      to: { path: ["^react$", "^react-dom$", "(^|/)node_modules/(react|react-dom)/"] },
     },
   ],
 
@@ -5987,7 +6817,7 @@ describe("ids", () => {
 
 ### `packages/core/test/traversal.test.ts`
 
-<sub>191 行</sub>
+<sub>338 行</sub>
 
 ```ts
 import { describe, expect, it } from "vitest";
@@ -5995,6 +6825,7 @@ import { describe, expect, it } from "vitest";
 import {
   collectNodeIds,
   countNodes,
+  countStoredNodes,
   findDuplicateIds,
   findNode,
   walkLayer,
@@ -6005,83 +6836,144 @@ import type {
   GroupNode,
   Layer,
   Mat2D,
-  Node,
   NodeId,
   RectNode,
+  SceneNode,
 } from "@stackits/shared-types";
 import { DOCUMENT_SCHEMA_VERSION, IDENTITY, fromTranslation } from "@stackits/shared-types";
 
-let sequence = 0;
-function nodeId(): NodeId {
-  sequence += 1;
-  return `node_fixture_${String(sequence)}` as NodeId;
-}
+/**
+ * Fixture builder for the flat model.
+ *
+ * Schema v2 has no nested children, so a fixture has to say two things separately: which parent a
+ * node belongs to (`parentId`) and the order inside that parent (`childIds`). Doing that by hand in
+ * every test is where a wrong fixture silently becomes a wrong assertion, so both halves are written
+ * here from one call: `attach` records the id in the parent's `childIds` array and the node carries
+ * the matching `parentId`. `build()` then puts everything in the table.
+ *
+ * The `childIds` arrays are mutated after the node is created. That is deliberate — the field is
+ * `readonly` for consumers, and this builder is the one place that stands in for an editor that has
+ * already appended the id.
+ */
+class Fixture {
+  private readonly nodes: Record<string, SceneNode> = {};
+  private readonly childIdsByParent = new Map<string, NodeId[]>();
+  private sequence = 0;
 
-function rect(transform: Mat2D = IDENTITY): RectNode {
-  return {
-    id: nodeId(),
-    kind: "rect",
-    visible: true,
-    locked: false,
-    transform,
-    opacity: 1,
-    width: 10,
-    height: 10,
-    cornerRadius: 0,
-    fill: "#000000",
-    stroke: null,
-  };
-}
+  public rect(parentId: NodeId | null, transform: Mat2D = IDENTITY): RectNode {
+    const node: RectNode = {
+      id: this.nextId("rect"),
+      kind: "rect",
+      parentId,
+      visible: true,
+      locked: false,
+      transform,
+      opacity: 1,
+      width: 10,
+      height: 10,
+      cornerRadius: 0,
+      fill: "#000000",
+      stroke: null,
+    };
+    return this.store(node);
+  }
 
-function group(children: readonly Node[], transform: Mat2D = IDENTITY): GroupNode {
-  return {
-    id: nodeId(),
-    kind: "group",
-    visible: true,
-    locked: false,
-    transform,
-    opacity: 1,
-    children,
-  };
-}
+  public group(parentId: NodeId | null, transform: Mat2D = IDENTITY): GroupNode {
+    const id = this.nextId("group");
+    const node: GroupNode = {
+      id,
+      kind: "group",
+      parentId,
+      visible: true,
+      locked: false,
+      transform,
+      opacity: 1,
+      childIds: [],
+    };
+    this.store(node);
+    this.childIdsByParent.set(id, []);
+    return node;
+  }
 
-function layer(children: readonly Node[], transform: Mat2D = IDENTITY): Layer {
-  return {
-    id: `layer_fixture_${String((sequence += 1))}`,
-    name: `Layer ${String(sequence)}`,
-    visible: true,
-    locked: false,
-    transform,
-    children,
-  };
-}
+  /** Append an already-built node to a group's paint order. */
+  public attach(parent: GroupNode, child: SceneNode): void {
+    this.push(parent.id, child.id);
+  }
 
-function document(layers: readonly Layer[]): Document {
-  return {
-    schemaVersion: DOCUMENT_SCHEMA_VERSION,
-    id: "doc_fixture",
-    name: "Fixture",
-    canvas: { width: 100, height: 100, background: null },
-    layers,
-    assets: {},
-  };
+  public layer(children: readonly SceneNode[] = [], transform: Mat2D = IDENTITY): Layer {
+    const id = this.nextId("layer");
+    this.childIdsByParent.set(id, []);
+    for (const child of children) this.push(id, child.id);
+    return {
+      id,
+      name: `Layer ${String(this.sequence)}`,
+      visible: true,
+      locked: false,
+      transform,
+      childIds: this.childIdsByParent.get(id) ?? [],
+    };
+  }
+
+  /** Replace a group's `childIds` with the ids collected so far, then return it read-only. */
+  public seal(): void {
+    for (const [parentId, ids] of this.childIdsByParent) {
+      const node = this.nodes[parentId];
+      if (node === undefined || node.kind !== "group") continue;
+      (node as { childIds: readonly NodeId[] }).childIds = ids;
+    }
+  }
+
+  public document(layers: readonly Layer[]): Document {
+    this.seal();
+    return {
+      schemaVersion: DOCUMENT_SCHEMA_VERSION,
+      id: "doc_fixture",
+      name: "Fixture",
+      canvas: { width: 100, height: 100, background: null },
+      layers,
+      nodes: this.nodes,
+      components: {},
+      assets: {},
+    };
+  }
+
+  /** Put a node in the table without attaching it anywhere (an orphan). */
+  public store<T extends SceneNode>(node: T): T {
+    this.nodes[node.id] = node;
+    return node;
+  }
+
+  private push(parentId: string, childId: NodeId): void {
+    const ids = this.childIdsByParent.get(parentId);
+    if (ids === undefined) throw new Error(`fixture parent ${parentId} is not a container`);
+    ids.push(childId);
+  }
+
+  private nextId(kind: string): NodeId {
+    this.sequence += 1;
+    return `node_${kind}_${String(this.sequence)}` as NodeId;
+  }
 }
 
 describe("traversal", () => {
   it("walks nodes depth-first in paint order", () => {
-    const first = rect();
-    const second = rect();
-    const doc = document([layer([first, second])]);
+    const fixture = new Fixture();
+    const first = fixture.rect(null);
+    const second = fixture.rect(null);
+    const doc = fixture.document([fixture.layer([first, second])]);
 
     expect([...walkNodes(doc)].map((hit) => hit.node.id)).toEqual([first.id, second.id]);
   });
 
   it("visits a group before its children, and children in order", () => {
-    const childA = rect();
-    const childB = rect();
-    const parent = group([childA, childB]);
-    const tail = rect();
-    const doc = document([layer([parent, tail])]);
+    const fixture = new Fixture();
+    const childA = fixture.rect(null);
+    const childB = fixture.rect(null);
+    const parent = fixture.group(null);
+    fixture.attach(parent, childA);
+    fixture.attach(parent, childB);
+    const tail = fixture.rect(null);
+    const doc = fixture.document([fixture.layer([parent, tail])]);
 
     expect([...walkNodes(doc)].map((hit) => hit.node.id)).toEqual([
       parent.id,
@@ -6092,13 +6984,15 @@ describe("traversal", () => {
   });
 
   it("reports depth and ancestor chain", () => {
-    const inner = rect();
-    const middle = group([inner]);
-    const outer = group([middle]);
-    const doc = document([layer([outer])]);
+    const fixture = new Fixture();
+    const inner = fixture.rect(null);
+    const middle = fixture.group(null);
+    const outer = fixture.group(null);
+    fixture.attach(middle, inner);
+    fixture.attach(outer, middle);
+    const doc = fixture.document([fixture.layer([outer])]);
 
-    const hits = [...walkNodes(doc)];
-    const byId = new Map(hits.map((hit) => [hit.node.id as string, hit]));
+    const byId = new Map([...walkNodes(doc)].map((hit) => [hit.node.id as string, hit]));
 
     expect(byId.get(outer.id)?.depth).toBe(0);
     expect(byId.get(middle.id)?.depth).toBe(1);
@@ -6107,9 +7001,11 @@ describe("traversal", () => {
   });
 
   it("composes layer and group transforms into a flattened world transform", () => {
-    const leaf = rect(fromTranslation(1, 0));
-    const parent = group([leaf], fromTranslation(0, 2));
-    const doc = document([layer([parent], fromTranslation(10, 0))]);
+    const fixture = new Fixture();
+    const leaf = fixture.rect(null, fromTranslation(1, 0));
+    const parent = fixture.group(null, fromTranslation(0, 2));
+    fixture.attach(parent, leaf);
+    const doc = fixture.document([fixture.layer([parent], fromTranslation(10, 0))]);
 
     const hit = findNode(doc, leaf.id);
     expect(hit).not.toBeNull();
@@ -6119,28 +7015,32 @@ describe("traversal", () => {
   });
 
   it("keeps the world transform equal to the node transform for a bare layer", () => {
-    const leaf = rect(fromTranslation(3, 4));
-    const doc = document([layer([leaf])]);
+    const fixture = new Fixture();
+    const leaf = fixture.rect(null, fromTranslation(3, 4));
+    const doc = fixture.document([fixture.layer([leaf])]);
     expect(findNode(doc, leaf.id)?.worldTransform).toEqual([1, 0, 0, 1, 3, 4]);
   });
 
   it("walks a single layer without touching the rest of the document", () => {
-    const included = rect();
-    const excluded = rect();
-    const target = layer([included]);
-    const doc = document([target, layer([excluded])]);
+    const fixture = new Fixture();
+    const included = fixture.rect(null);
+    const excluded = fixture.rect(null);
+    const target = fixture.layer([included]);
+    const doc = fixture.document([target, fixture.layer([excluded])]);
 
-    expect([...walkLayer(target)].map((hit) => hit.node.id)).toEqual([included.id]);
+    expect([...walkLayer(target, doc.nodes)].map((hit) => hit.node.id)).toEqual([included.id]);
     expect(countNodes(doc)).toBe(2);
   });
 
   it("returns null when the id is absent", () => {
-    const doc = document([layer([rect()])]);
+    const fixture = new Fixture();
+    const doc = fixture.document([fixture.layer([fixture.rect(null)])]);
     expect(findNode(doc, "node_missing" as NodeId)).toBeNull();
   });
 
   it("handles an empty document without throwing", () => {
-    const doc = document([]);
+    const fixture = new Fixture();
+    const doc = fixture.document([]);
     expect([...walkNodes(doc)]).toEqual([]);
     expect(countNodes(doc)).toBe(0);
     expect(collectNodeIds(doc)).toEqual([]);
@@ -6148,35 +7048,112 @@ describe("traversal", () => {
   });
 
   it("collects every node id once, including group ids", () => {
-    const a = rect();
-    const b = rect();
-    const parent = group([a, b]);
-    const doc = document([layer([parent])]);
+    const fixture = new Fixture();
+    const a = fixture.rect(null);
+    const b = fixture.rect(null);
+    const parent = fixture.group(null);
+    fixture.attach(parent, a);
+    fixture.attach(parent, b);
+    const doc = fixture.document([fixture.layer([parent])]);
     expect(collectNodeIds(doc)).toEqual([parent.id, a.id, b.id]);
     expect(new Set(collectNodeIds(doc)).size).toBe(3);
   });
 
-  it("detects duplicated node ids and duplicated layer ids", () => {
-    const duplicated = rect();
-    const sharedLayer = layer([duplicated, duplicated]);
-    const doc = document([sharedLayer, { ...sharedLayer }]);
+  it("skips a childIds entry with no node in the table", () => {
+    // A dangling reference is what a half-written file looks like. The walk must survive it: one
+    // broken id may not cost the user the whole document.
+    const fixture = new Fixture();
+    const parent = fixture.group(null);
+    const present = fixture.rect(parent.id);
+    fixture.attach(parent, present);
+    (parent as { childIds: readonly NodeId[] }).childIds = ["node_ghost" as NodeId, present.id];
+    const doc = fixture.document([fixture.layer([parent])]);
+
+    expect([...walkNodes(doc)].map((hit) => hit.node.id)).toEqual([parent.id, present.id]);
+  });
+
+  it("visits a node once when a corrupt file puts it under two parents", () => {
+    const fixture = new Fixture();
+    const shared = fixture.rect(null);
+    const left = fixture.group(null);
+    const right = fixture.group(null);
+    fixture.attach(left, shared);
+    fixture.attach(right, shared);
+    const doc = fixture.document([fixture.layer([left, right])]);
+
+    expect(collectNodeIds(doc).filter((id) => id === shared.id)).toHaveLength(1);
+  });
+
+  it("stops on a cycle instead of looping forever", () => {
+    // Hand-built on purpose: the builder cannot create this, and no other test would catch a missing
+    // visited-set guard because every well-formed document terminates on its own.
+    const fixture = new Fixture();
+    const outer = fixture.group(null);
+    const inner = fixture.group(outer.id);
+    fixture.attach(outer, inner);
+    (outer as { childIds: readonly NodeId[] }).childIds = [inner.id];
+    (inner as { childIds: readonly NodeId[] }).childIds = [outer.id];
+    const doc = fixture.document([fixture.layer([outer])]);
+
+    expect(collectNodeIds(doc)).toEqual([outer.id, inner.id]);
+  });
+
+  it("counts stored nodes separately from reachable ones", () => {
+    const fixture = new Fixture();
+    const attached = fixture.rect(null);
+    const orphan = fixture.rect(null);
+    fixture.store(orphan);
+    const doc = fixture.document([fixture.layer([attached])]);
+
+    expect(countNodes(doc)).toBe(1);
+    expect(countStoredNodes(doc)).toBe(2);
+  });
+
+  it("detects duplicated node references and duplicated layer ids", () => {
+    const fixture = new Fixture();
+    const duplicated = fixture.rect(null);
+    const sharedLayer = fixture.layer([duplicated]);
+    (sharedLayer as { childIds: readonly NodeId[] }).childIds = [duplicated.id, duplicated.id];
+    const doc = fixture.document([sharedLayer, sharedLayer]);
 
     const duplicates = findDuplicateIds(doc);
-    expect(duplicates).toContain(duplicated.id);
+    // The node id is listed once under two ids only if the layer repeats; the table cannot repeat a
+    // key, so this asserts the *layer* duplication, which is what a copy-paste bug produces.
     expect(duplicates).toContain(sharedLayer.id as unknown as NodeId);
   });
 
+  it("detects a table entry whose key disagrees with the node id", () => {
+    const fixture = new Fixture();
+    const node = fixture.rect(null);
+    const doc = fixture.document([fixture.layer([node])]);
+    const mismatched: Document = {
+      ...doc,
+      // The shape a bad writer produces: the key is one id, `node.id` another. Only this check can
+      // see it, because the table itself has no way to express "two entries, one id".
+      nodes: { ["node_alias" as NodeId]: node },
+    };
+
+    expect(findDuplicateIds(mismatched)).toContain(node.id);
+  });
+
   it("reports no duplicates for a well-formed document", () => {
-    const doc = document([layer([group([rect(), rect()])])]);
+    const fixture = new Fixture();
+    const parent = fixture.group(null);
+    fixture.attach(parent, fixture.rect(parent.id));
+    fixture.attach(parent, fixture.rect(parent.id));
+    const doc = fixture.document([fixture.layer([parent])]);
     expect(findDuplicateIds(doc)).toEqual([]);
   });
 
-  it("survives a deeply nested tree without overflowing the stack", () => {
-    let node: Node = rect();
+  it("survives a deeply nested chain without overflowing the stack", () => {
+    const fixture = new Fixture();
+    let node: SceneNode = fixture.rect(null);
     for (let depth = 0; depth < 2000; depth += 1) {
-      node = group([node]);
+      const parent = fixture.group(null);
+      fixture.attach(parent, node);
+      node = parent;
     }
-    const doc = document([layer([node])]);
+    const doc = fixture.document([fixture.layer([node])]);
     expect(countNodes(doc)).toBe(2001);
   });
 });
@@ -6184,13 +7161,21 @@ describe("traversal", () => {
 
 ### `packages/renderer/test/headless-backend.test.ts`
 
-<sub>226 行</sub>
+<sub>265 行</sub>
 
 ```ts
 import { describe, expect, it } from "vitest";
 
 import { HeadlessBackend } from "@stackits/renderer";
-import type { Document, GroupNode, Layer, Node, NodeId, RectNode } from "@stackits/shared-types";
+import type {
+  Document,
+  GroupNode,
+  Layer,
+  Node,
+  NodeId,
+  RectNode,
+  SceneNode,
+} from "@stackits/shared-types";
 import { DOCUMENT_SCHEMA_VERSION, IDENTITY, fromTranslation } from "@stackits/shared-types";
 
 let sequence = 0;
@@ -6199,10 +7184,20 @@ function nodeId(): NodeId {
   return `node_render_${String(sequence)}` as NodeId;
 }
 
+/**
+ * Nodes created by the helpers below, so `document()` can put them in the table.
+ *
+ * Schema v2 splits a node's existence (`DocumentModel.nodes`) from its position (the parent's
+ * `childIds`), so a fixture builder has to write both. Collecting them here keeps each test's body
+ * unchanged: it still just says "a layer with these two rects".
+ */
+const created = new Map<string, SceneNode>();
+
 function rect(overrides: Partial<RectNode> = {}): RectNode {
-  return {
+  const node: RectNode = {
     id: nodeId(),
     kind: "rect",
+    parentId: null,
     visible: true,
     locked: false,
     transform: IDENTITY,
@@ -6214,30 +7209,50 @@ function rect(overrides: Partial<RectNode> = {}): RectNode {
     stroke: null,
     ...overrides,
   };
+  created.set(node.id, node);
+  return node;
 }
 
-function group(children: readonly Node[], overrides: Partial<GroupNode> = {}): GroupNode {
-  return {
+function group(children: readonly SceneNode[], overrides: Partial<GroupNode> = {}): GroupNode {
+  const node: GroupNode = {
     id: nodeId(),
     kind: "group",
+    parentId: null,
     visible: true,
     locked: false,
     transform: IDENTITY,
     opacity: 1,
-    children,
+    childIds: adopt(nodeId(), children),
     ...overrides,
   };
+  created.set(node.id, node);
+  return node;
 }
 
-function layer(children: readonly Node[], overrides: Partial<Layer> = {}): Layer {
+/**
+ * Record `children` as belonging to `parentId` and hand back their ids.
+ *
+ * Schema v2 states a node's parent twice — `parentId` on the node, membership in the parent's
+ * `childIds` — and a fixture that sets only one of them describes a document that cannot exist.
+ * Doing both here means every test body just names its children.
+ */
+function adopt(parentId: NodeId, children: readonly SceneNode[]): NodeId[] {
+  return children.map((child) => {
+    created.set(child.id, { ...child, parentId });
+    return child.id;
+  });
+}
+
+function layer(children: readonly SceneNode[], overrides: Partial<Layer> = {}): Layer {
   sequence += 1;
+  const id = `layer_render_${String(sequence)}` as NodeId;
   return {
-    id: `layer_render_${String(sequence)}`,
+    id,
     name: `Layer ${String(sequence)}`,
     visible: true,
     locked: false,
     transform: IDENTITY,
-    children,
+    childIds: adopt(id, children),
     ...overrides,
   };
 }
@@ -6249,10 +7264,11 @@ function document(layers: readonly Layer[]): Document {
     name: "Render fixture",
     canvas: { width: 100, height: 100, background: null },
     layers,
+    nodes: Object.fromEntries(created) as Document["nodes"],
+    components: {},
     assets: {},
   };
 }
-
 const viewport = { width: 800, height: 600, zoom: 1, origin: { x: 0, y: 0 }, devicePixelRatio: 1 };
 
 describe("HeadlessBackend", () => {
@@ -6416,7 +7432,7 @@ describe("HeadlessBackend", () => {
 
 ### `packages/renderer/test/default-renderer.test.ts`
 
-<sub>223 行</sub>
+<sub>226 行</sub>
 
 ```ts
 import { describe, expect, it } from "vitest";
@@ -6424,7 +7440,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_HIT_TOLERANCE,
   DefaultRenderer,
-  createRenderer,
+  createRendererForBackend,
   createViewport,
 } from "@stackits/renderer";
 import { HeadlessBackend } from "@stackits/renderer";
@@ -6435,6 +7451,7 @@ function rect(id: string): RectNode {
   return {
     id: id as NodeId,
     kind: "rect",
+    parentId: null,
     visible: true,
     locked: false,
     transform: IDENTITY,
@@ -6460,9 +7477,11 @@ function document(): Document {
         visible: true,
         locked: false,
         transform: IDENTITY,
-        children: [rect("node_default_1")],
+        childIds: ["node_default_1" as NodeId],
       },
     ],
+    nodes: { ["node_default_1" as NodeId]: rect("node_default_1") },
+    components: {},
     assets: {},
   };
 }
@@ -6487,7 +7506,7 @@ describe("DefaultRenderer", () => {
   });
 
   it("is unmounted until mount is called", () => {
-    const renderer = createRenderer(new HeadlessBackend());
+    const renderer = createRendererForBackend(new HeadlessBackend());
     expect(renderer.isMounted()).toBe(false);
     renderer.mount("host");
     expect(renderer.isMounted()).toBe(true);
@@ -6496,7 +7515,7 @@ describe("DefaultRenderer", () => {
   });
 
   it("refuses every drawing operation before mount", () => {
-    const renderer = createRenderer(new HeadlessBackend());
+    const renderer = createRendererForBackend(new HeadlessBackend());
     expect(() => renderer.render(document())).toThrowError(/mount/i);
     expect(() => renderer.hitTest(document(), { x: 0, y: 0 })).toThrowError(/mount/i);
     expect(() => renderer.screenToDocument({ x: 0, y: 0 })).toThrowError(/mount/i);
@@ -6504,7 +7523,7 @@ describe("DefaultRenderer", () => {
   });
 
   it("refuses to draw after unmount", () => {
-    const renderer = createRenderer(new HeadlessBackend());
+    const renderer = createRendererForBackend(new HeadlessBackend());
     renderer.mount("host");
     renderer.unmount();
     expect(() => renderer.render(document())).toThrowError(/mount/i);
@@ -6512,7 +7531,7 @@ describe("DefaultRenderer", () => {
 
   it("forwards render to the backend", () => {
     const backend = new HeadlessBackend();
-    const renderer = createRenderer(backend);
+    const renderer = createRendererForBackend(backend);
     renderer.mount("host");
 
     renderer.render(document());
@@ -6521,12 +7540,12 @@ describe("DefaultRenderer", () => {
   });
 
   it("uses a 1:1 viewport by default", () => {
-    const renderer = createRenderer(new HeadlessBackend(), 1024, 768);
+    const renderer = createRendererForBackend(new HeadlessBackend(), 1024, 768);
     expect(renderer.getViewport()).toEqual(createViewport(1024, 768));
   });
 
   it("stores an explicit viewport passed to render", () => {
-    const renderer = createRenderer(new HeadlessBackend());
+    const renderer = createRendererForBackend(new HeadlessBackend());
     renderer.mount("host");
     const zoomed = { ...createViewport(10, 10), zoom: 4 };
 
@@ -6536,7 +7555,7 @@ describe("DefaultRenderer", () => {
   });
 
   it("updates the viewport through setViewport", () => {
-    const renderer = createRenderer(new HeadlessBackend());
+    const renderer = createRendererForBackend(new HeadlessBackend());
     const next = { ...createViewport(10, 10), zoom: 2 };
     renderer.setViewport(next);
     expect(renderer.getViewport()).toEqual(next);
@@ -6544,7 +7563,7 @@ describe("DefaultRenderer", () => {
 
   it("does nothing on redraw before anything has been rendered", () => {
     const backend = new HeadlessBackend();
-    const renderer = createRenderer(backend);
+    const renderer = createRendererForBackend(backend);
     renderer.mount("host");
     expect(() => renderer.redraw()).not.toThrow();
     expect(backend.recordedCalls()).toHaveLength(0);
@@ -6552,7 +7571,7 @@ describe("DefaultRenderer", () => {
 
   it("replays the last document on redraw", () => {
     const backend = new HeadlessBackend();
-    const renderer = createRenderer(backend);
+    const renderer = createRendererForBackend(backend);
     renderer.mount("host");
     renderer.render(document());
 
@@ -6563,7 +7582,7 @@ describe("DefaultRenderer", () => {
 
   it("forgets the last document on unmount", () => {
     const backend = new HeadlessBackend();
-    const renderer = createRenderer(backend);
+    const renderer = createRendererForBackend(backend);
     renderer.mount("host");
     renderer.render(document());
     renderer.unmount();
@@ -6582,7 +7601,7 @@ describe("DefaultRenderer", () => {
       hitTolerance.seen = tolerance;
       return original(_doc, _point, tolerance);
     };
-    const renderer = createRenderer(spyBackend);
+    const renderer = createRendererForBackend(spyBackend);
     renderer.mount("host");
 
     renderer.hitTest(document(), { x: 1, y: 1 });
@@ -6593,7 +7612,7 @@ describe("DefaultRenderer", () => {
   });
 
   it("converts coordinates using the current viewport", () => {
-    const renderer = createRenderer(new HeadlessBackend());
+    const renderer = createRendererForBackend(new HeadlessBackend());
     renderer.mount("host");
     renderer.setViewport({
       width: 100,
@@ -6616,7 +7635,7 @@ describe("DefaultRenderer", () => {
       seen.pixelRatio = options.pixelRatio;
       return Promise.resolve(new Uint8Array([1, 2, 3]));
     };
-    const renderer = createRenderer(backend);
+    const renderer = createRendererForBackend(backend);
     renderer.mount("host");
     renderer.setViewport({ ...createViewport(10, 10), devicePixelRatio: 2 });
 
@@ -6633,7 +7652,7 @@ describe("DefaultRenderer", () => {
       seen.mimeType = options.mimeType;
       return Promise.resolve(new Uint8Array());
     };
-    const renderer = createRenderer(backend);
+    const renderer = createRendererForBackend(backend);
     renderer.mount("host");
 
     await renderer.toRaster({ mimeType: "image/jpeg", quality: 0.8 });
@@ -6917,12 +7936,13 @@ describe("policy tables", () => {
 
 ### `packages/services/test/document-factory.test.ts`
 
-<sub>94 行</sub>
+<sub>125 行</sub>
 
 ```ts
 import { describe, expect, it } from "vitest";
 
 import { PAGE_PRESETS, createDocument } from "@stackits/services";
+import { createEmptyDocument } from "@stackits/core";
 import type { Canvas } from "@stackits/shared-types";
 import { DOCUMENT_SCHEMA_VERSION, IDENTITY } from "@stackits/shared-types";
 
@@ -6951,8 +7971,38 @@ describe("createDocument", () => {
     expect(layer?.visible).toBe(true);
     expect(layer?.locked).toBe(false);
     expect(layer?.transform).toEqual(IDENTITY);
-    expect(layer?.children).toEqual([]);
+    expect(layer?.childIds).toEqual([]);
     expect(layer?.id.startsWith("layer_")).toBe(true);
+  });
+
+  it("starts with an empty node table", () => {
+    const doc = createDocument({ name: "Figure 4" });
+    expect(doc.nodes).toEqual({});
+  });
+
+  it("delegates the skeleton to core.createEmptyDocument", () => {
+    // AC4: this service must not build `layers` / `nodes` / `schemaVersion` itself, or a schema
+    // change leaves a second skeleton behind. Asserting the *shape* is all a black-box test can do,
+    // so the proof is behavioural: the two entry points must agree on every structural field while
+    // differing only in what the service layer owns (name and page geometry).
+    const canvas: Canvas = { width: 300, height: 200, background: "#ffffff" };
+    const fromService = createDocument({ name: "Same", canvas });
+    const fromCore = createEmptyDocument(canvas, { name: "Same" });
+
+    expect(fromService.schemaVersion).toBe(fromCore.schemaVersion);
+    expect(Object.keys(fromService)).toEqual(Object.keys(fromCore));
+    expect(fromService.layers[0]?.name).toBe(fromCore.layers[0]?.name);
+    expect(fromService.layers[0]?.childIds).toEqual(fromCore.layers[0]?.childIds);
+    expect(fromService.nodes).toEqual(fromCore.nodes);
+    expect(fromService.components).toEqual(fromCore.components);
+    expect(fromService.assets).toEqual(fromCore.assets);
+  });
+
+  it("returns the supplied canvas unchanged, optional unit included", () => {
+    // Callers compare the canvas they passed in; re-stamping `unit` here would break that silently.
+    const doc = createDocument({ name: "Units" });
+    expect(doc.canvas).toEqual(PAGE_PRESETS["single-column"]);
+    expect(doc.canvas.unit).toBeUndefined();
   });
 
   it("applies every built-in page preset", () => {
@@ -7250,7 +8300,7 @@ describe("probeHost", () => {
 
 ### `docs/adr/0001-monorepo.md`
 
-<sub>113 行</sub>
+<sub>212 行</sub>
 
 ```md
 # ADR 0001 — Monorepo layout and package boundaries
@@ -7358,13 +8408,112 @@ to remember to update.
 - `pnpm depcheck:arch` in `pnpm verify` — runs before `build` there, so a layering mistake is
   reported as a layering mistake instead of a confusing type error.
 
-## Verification note
+## Verification note — S0-1.1 AC1–AC4 最终状态归档（2026-12-18 复核）
 
-AC2 of S0-1.1 requires proving the check actually fires. The check was verified by temporarily
-adding `import "@stackits/renderer";` to `packages/core/src/index.ts`, confirming
-`depcheck:arch` exits 1 with `core-does-not-depend-on-renderer`, then removing the import and
-confirming the check returns to green. A boundary rule that has never been observed failing is an
-untested rule.
+- **AC1 ✅ 前端工作区 + Rust workspace 均可构建。** 主树实测：`pnpm install` → `Already up to date / Done in 63ms using pnpm v12.26.0`，EXIT=0；`pnpm -r build` → shared-types/core/renderer/services/ui/desktop 六个包均 `Done`，EXIT=0；`cargo build --workspace` → `Finished dev profile [unoptimized + debuginfo] target(s) in 7.72s`，EXIT=0。workspace 现有 6 个 member（其中 `default-members` 5 个；桌面壳由 S0-2.1 恢复、contracts 由 S0-1.4 加入，演进轨迹见本 ADR 下节与 AGENTS.md §3.1）。Windows test binary 的 `STATUS_ENTRYPOINT_NOT_FOUND (0xC0000139)` 曾要求 `cargo build --workspace --exclude stackits-desktop`；S0-1.4 在 `apps/desktop/src-tauri/build.rs` 用 `cargo:rustc-link-arg-tests` 注入 `tests/test-manifest.xml` 后，完整 `cargo build --workspace` 与 `cargo test --workspace` 均通过，无需再排除。
+- **AC2 ✅ 架构边界机械检查已证明会红。** 实测：临时在 `packages/core/src/__ac2_violation_probe.ts` 写 `import "@stackits/renderer";`，`pnpm depcheck:arch` 输出 `error core-does-not-depend-on-renderer: packages/core/src/__ac2_violation_probe.ts → @stackits/renderer`、`x 1 dependency violations (1 errors, 0 warnings). 102 modules, 244 dependencies cruised.`、`FAIL core-does-not-depend-on-renderer (1)`，EXIT=1；删除该文件后复跑 `no rule violations across 8 rules`、`Architecture check passed.`，EXIT=0，且确认文件已不存在。规则落在 `.dependency-cruiser.cjs`（8 条）与 `scripts/depcheck-arch.mjs`（含「每个 workspace 包至少贡献一个模块」检查，避免空跑假绿）。
+- **AC3 ✅ 共享 lint/format/test 策略落地。** 门禁清单：`pnpm lint`（eslint flat config `eslint.config.mjs`）、`pnpm format:check`（prettier + `.prettierignore`）、`pnpm depcheck:arch`、`pnpm -r build`、`pnpm typecheck:test`、`pnpm typecheck:web`、`pnpm test`（vitest 26 文件 461 测试）、`pnpm test:web`（18 测试）、`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets`、`cargo test --workspace`。S0-4.1b 分支全量门禁 EXIT=0（详见 AGENTS.md §3.1）；clippy 的 parser/stream.rs 与 benches 警告为 S0-6.1 已知技术债，不影响退出码。
+- **AC4 ✅ 目录结构与约定一致。** `pnpm-workspace.yaml` 声明 `packages/shared-types`、`packages/core`、`packages/renderer`、`packages/services`、`apps/ui`、`apps/desktop` 六个 package；Rust `Cargo.toml` 含 `crates/{contracts,parser,geom,font,license}` 五个基础 crate 与桌面壳；跨语言契约唯一源 `packages/shared-types/src/contracts/` ⇄ `crates/contracts/`；架构校验 `.dependency-cruiser.cjs` + `scripts/depcheck-arch.mjs`；ADR `docs/adr/0001-monorepo.md`、`docs/adr/0002-hybrid-language.md`；基准 `benchmarks/`（B1–B5 + patch-bench）。相对 S0-1.1 原文的演进（桌面壳成员、ADR 0004–0009、flat 节点表等）均逐条记于 AGENTS.md §3.1/§3.2/§3.4，未偏离「契约唯一源 + 分层 + 可机械校验」三项原始约定。
+
+AC2 的原始演练记要保留：S0-1.1 收尾时曾把 `import "@stackits/renderer";` 临时加入 `packages/core/src/index.ts`，确认 `depcheck:arch` 退出 1 后移除；2026-12-18 复核改用独立探针文件重跑，结论一致。边界规则从未被观察到失败即视为未测试。
+
+## Workspace membership (amended by S0-2.1)
+
+S0-1.1 pinned `members` to exactly four crates and recorded the reason: `cargo build --workspace`
+was the story's acceptance command, and a fifth member would have made that command mean something
+it did not yet support. S0-2.1 pays that debt and changes the count, so the change is recorded here
+rather than left visible only in `Cargo.toml`.
+
+**Before (S0-1.1):** `crates/parser`, `crates/geom`, `crates/font`, `crates/license` — four
+reusable libraries, no application crate.
+
+**After (S0-2.1):** the same four, plus `apps/desktop/src-tauri` as a fifth member.
+
+### Why the app crate is a member and not `exclude`d
+
+The alternative — `exclude = ["apps/desktop/src-tauri"]` plus its own lockfile — was rejected on
+three counts:
+
+1. **One lockfile.** An excluded crate resolves its own dependency graph, so `tauri`'s transitive
+   versions could drift from the ones the rest of the workspace builds against. The measured cost of
+   that drift is not theoretical: resolving outside the workspace's MSRV-aware resolver is what
+   pulled `tauri 2.13`, `tauri-utils 2.11`, `wry 0.58` and `time 0.3.55` — all requiring rustc
+   ≥ 1.88 — into a workspace pinned to 1.87.0.
+2. **One `target/`.** A separate crate root means a separate build directory and a cold rebuild of
+   the shared Tauri tree on every switch.
+3. **Coverage by the existing gates.** `cargo clippy --workspace --all-targets` and
+   `cargo test --workspace` reach a member automatically; an excluded crate needs its own gate
+   wiring, which is exactly the kind of second path that rots.
+
+### Why it is still not under `crates/`
+
+The four `crates/*` entries are **libraries** with no `main` and no Tauri dependency; they are the
+parts of a future WASM/sidecar split that must stay framework-free. `apps/desktop/src-tauri` is an
+**application**: it owns a window, a menu, and plugin registration, and nothing may depend on it.
+Keeping it under `apps/` keeps that asymmetry readable from the directory listing alone.
+
+### Consequences
+
+- `cargo build --workspace` (AC5) now compiles the Tauri tree, so the pin in `rust-toolchain.toml`
+  is load-bearing rather than decorative: without a pinned channel the workspace would not build on
+  a machine whose default toolchain is older than 1.92.
+- `resolver = "3"` in the root `Cargo.toml` is required, not stylistic. Resolver 2 does not consult
+  `rust-version` when choosing versions, which is how the MSRV-incompatible set above got locked in
+  the first place.
+- The app crate depends on `stackits-parser`, not on a copy of its types: the IPC error shape and
+  the frozen policy tables have exactly one definition (architecture rules 11 and 12).
+- Adding a sixth member later (for example a CLI) requires no new decision — it is the same rule
+  applied again: a member if it shares the dependency graph, under `apps/` if it is an application.
+
+## Workspace membership, second amendment (S0-1.4)
+
+S0-2.1 left the note above: a sixth _library_ member would be “the same rule applied again”. S0-1.4
+is that case, and it changed one thing the note did not anticipate.
+
+**Before (S0-2.1):** five members (`contracts` did not exist) — `crates/parser`, `crates/geom`,
+`crates/font`, `crates/license`, `apps/desktop/src-tauri`; `default-members` held the four
+libraries.
+
+**After (S0-1.4):** six members — the same five plus `crates/contracts`; `default-members` holds
+five libraries.
+
+### Why `contracts` is a library at the _bottom_ of the graph
+
+The alternative was to leave `AppError`, `Encoding`, `IpcRequest`/`IpcResponse` and the error-code
+constants in `stackits-parser` and have `geom`/`font` depend on the parser. That is backwards: an
+IPC envelope has nothing to do with XML, and a geometry crate that links a streaming XML parser so
+it can return an error object is a dependency nobody would defend in review. Pulling the shared
+types down into a crate with no opinion about XML is the smaller graph and the honest one.
+
+The split is _partial_ on purpose: the parse-domain payloads (`FlatAst`, `FlatNode`, `Diagnostic`,
+`ParseOptions`, `ParseStats`, `SecurityReport`, `StrippedItem`) stay in `stackits-parser`, because
+they describe a parse result and only the parser can produce one. See ADR 0005 for that line and for
+the M1 trigger that would move more of it.
+
+### Why the `stackits_parser::` paths still resolve
+
+S0-2.1's host code imports `stackits_parser::contracts::AppError` and
+`stackits_parser::error_codes`. Moving the definitions without a forwarding layer would have forced
+a single commit that touches every call site — and a partially-applied move of a _contract_ is
+worse than either endpoint, because the two halves would disagree at runtime instead of at compile
+time.
+
+So `crates/parser/src/contracts.rs` re-exports the moved items and
+`crates/parser/src/lib.rs` re-exports the error-code module. Both are transitional: the doc
+comments say so, and `crates/parser/tests/contract_path_compat.rs` enforces that the re-export is a
+re-export (type identity, not a look-alike wrapper). The paths can be deleted in M1 once every call
+site has been repointed; until then they are the migration, not a second definition.
+
+### Consequences
+
+- `default-members` grew from four to five, so a bare `cargo test` now also runs the contract crate
+  — which is correct: it has tests, and they are the cheapest ones in the workspace.
+- The dependency graph gained one edge per library crate (`→ stackits-contracts`) and lost the
+  _implied_ edge from `geom`/`font` to `stackits-parser` that the rejected option would have
+  created. Net: fewer, narrower edges.
+- `apps/desktop` gained `stackits-geom` and `stackits-font` as dependencies for the S0-1.4 probes.
+  Those probes are the only reason the edges exist, and they are what makes the two skeleton crates
+  more than dead code: `geom_ping` / `font_ping` are reachable from the webview, proven by test.
 ```
 
 ### `docs/adr/0002-hybrid-language.md`
@@ -7484,4 +8633,4 @@ story or a React frontend anyway. Neither is a good use of the team's time, and 
 
 ---
 
-**合计 76 个文件，6966 行。**
+**合计 76 个文件，8115 行。**

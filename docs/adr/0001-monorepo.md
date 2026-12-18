@@ -103,13 +103,14 @@ to remember to update.
 - `pnpm depcheck:arch` in `pnpm verify` — runs before `build` there, so a layering mistake is
   reported as a layering mistake instead of a confusing type error.
 
-## Verification note
+## Verification note — S0-1.1 AC1–AC4 最终状态归档（2026-12-18 复核）
 
-AC2 of S0-1.1 requires proving the check actually fires. The check was verified by temporarily
-adding `import "@stackits/renderer";` to `packages/core/src/index.ts`, confirming
-`depcheck:arch` exits 1 with `core-does-not-depend-on-renderer`, then removing the import and
-confirming the check returns to green. A boundary rule that has never been observed failing is an
-untested rule.
+- **AC1 ✅ 前端工作区 + Rust workspace 均可构建。** 主树实测：`pnpm install` → `Already up to date / Done in 63ms using pnpm v12.26.0`，EXIT=0；`pnpm -r build` → shared-types/core/renderer/services/ui/desktop 六个包均 `Done`，EXIT=0；`cargo build --workspace` → `Finished dev profile [unoptimized + debuginfo] target(s) in 7.72s`，EXIT=0。workspace 现有 6 个 member（其中 `default-members` 5 个；桌面壳由 S0-2.1 恢复、contracts 由 S0-1.4 加入，演进轨迹见本 ADR 下节与 AGENTS.md §3.1）。Windows test binary 的 `STATUS_ENTRYPOINT_NOT_FOUND (0xC0000139)` 曾要求 `cargo build --workspace --exclude stackits-desktop`；S0-1.4 在 `apps/desktop/src-tauri/build.rs` 用 `cargo:rustc-link-arg-tests` 注入 `tests/test-manifest.xml` 后，完整 `cargo build --workspace` 与 `cargo test --workspace` 均通过，无需再排除。
+- **AC2 ✅ 架构边界机械检查已证明会红。** 实测：临时在 `packages/core/src/__ac2_violation_probe.ts` 写 `import "@stackits/renderer";`，`pnpm depcheck:arch` 输出 `error core-does-not-depend-on-renderer: packages/core/src/__ac2_violation_probe.ts → @stackits/renderer`、`x 1 dependency violations (1 errors, 0 warnings). 102 modules, 244 dependencies cruised.`、`FAIL core-does-not-depend-on-renderer (1)`，EXIT=1；删除该文件后复跑 `no rule violations across 8 rules`、`Architecture check passed.`，EXIT=0，且确认文件已不存在。规则落在 `.dependency-cruiser.cjs`（8 条）与 `scripts/depcheck-arch.mjs`（含「每个 workspace 包至少贡献一个模块」检查，避免空跑假绿）。
+- **AC3 ✅ 共享 lint/format/test 策略落地。** 门禁清单：`pnpm lint`（eslint flat config `eslint.config.mjs`）、`pnpm format:check`（prettier + `.prettierignore`）、`pnpm depcheck:arch`、`pnpm -r build`、`pnpm typecheck:test`、`pnpm typecheck:web`、`pnpm test`（vitest 26 文件 461 测试）、`pnpm test:web`（18 测试）、`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets`、`cargo test --workspace`。S0-4.1b 分支全量门禁 EXIT=0（详见 AGENTS.md §3.1）；clippy 的 parser/stream.rs 与 benches 警告为 S0-6.1 已知技术债，不影响退出码。
+- **AC4 ✅ 目录结构与约定一致。** `pnpm-workspace.yaml` 声明 `packages/shared-types`、`packages/core`、`packages/renderer`、`packages/services`、`apps/ui`、`apps/desktop` 六个 package；Rust `Cargo.toml` 含 `crates/{contracts,parser,geom,font,license}` 五个基础 crate 与桌面壳；跨语言契约唯一源 `packages/shared-types/src/contracts/` ⇄ `crates/contracts/`；架构校验 `.dependency-cruiser.cjs` + `scripts/depcheck-arch.mjs`；ADR `docs/adr/0001-monorepo.md`、`docs/adr/0002-hybrid-language.md`；基准 `benchmarks/`（B1–B5 + patch-bench）。相对 S0-1.1 原文的演进（桌面壳成员、ADR 0004–0009、flat 节点表等）均逐条记于 AGENTS.md §3.1/§3.2/§3.4，未偏离「契约唯一源 + 分层 + 可机械校验」三项原始约定。
+
+AC2 的原始演练记要保留：S0-1.1 收尾时曾把 `import "@stackits/renderer";` 临时加入 `packages/core/src/index.ts`，确认 `depcheck:arch` 退出 1 后移除；2026-12-18 复核改用独立探针文件重跑，结论一致。边界规则从未被观察到失败即视为未测试。
 
 ## Workspace membership (amended by S0-2.1)
 
