@@ -6,8 +6,9 @@
  *   node benchmarks/runner/cli.mjs gen      # write fixtures into benchmarks/derived
  *   node benchmarks/runner/cli.mjs parse    # measure SVG parsing, record parse.json
  *   node benchmarks/runner/cli.mjs render   # measure draw-call emission, record render.json
+ *   node benchmarks/runner/cli.mjs patch    # measure a single node edit, record patch.json
  *   node benchmarks/runner/cli.mjs gate     # evaluate recorded results against budgets
- *   node benchmarks/runner/cli.mjs all      # gen -> parse -> render -> gate
+ *   node benchmarks/runner/cli.mjs all      # gen -> parse -> render -> patch -> gate
  *
  * Every subcommand exits non-zero on failure, so `pnpm bench:gate` is usable in CI as-is.
  *
@@ -27,6 +28,7 @@ import { DEFAULT_NODE_COUNTS, FILE_NAMES } from "./shared.mjs";
 import { runGate } from "./suites/gate.mjs";
 import { generateFixtures } from "./suites/gen.mjs";
 import { describeParseSuites } from "./suites/parse.mjs";
+import { describePatchBaseline, describePatchSuites } from "./suites/patch.mjs";
 import { describeRenderSuites } from "./suites/render.mjs";
 
 const RUNNER_DIR = dirname(fileURLToPath(import.meta.url));
@@ -103,7 +105,7 @@ async function commandGen(nodeCounts) {
 }
 
 /**
- * @param {"parse" | "render"} suiteName
+ * @param {"parse" | "render" | "patch"} suiteName
  * @param {{ nodeCounts: readonly number[], iterations: number | undefined }} flags
  * @returns {Promise<void>}
  */
@@ -115,10 +117,21 @@ async function commandMeasure(suiteName, flags) {
           nodeCounts: flags.nodeCounts,
           iterations: flags.iterations ?? 3,
         })
-      : describeRenderSuites({
-          nodeCounts: flags.nodeCounts,
-          iterations: flags.iterations ?? 5,
-        });
+      : suiteName === "render"
+        ? describeRenderSuites({
+            nodeCounts: flags.nodeCounts,
+            iterations: flags.iterations ?? 5,
+          })
+        : [
+            ...describePatchSuites({
+              nodeCounts: flags.nodeCounts,
+              iterations: flags.iterations ?? 20,
+            }),
+            describePatchBaseline(
+              flags.nodeCounts[flags.nodeCounts.length - 1] ?? 200000,
+              flags.iterations ?? 20,
+            ),
+          ];
 
   /** @type {import("./harness.mjs").SuiteResult[]} */
   const results = [];
@@ -188,16 +201,20 @@ export async function main(argv) {
     case "render":
       await commandMeasure("render", flags);
       return 0;
+    case "patch":
+      await commandMeasure("patch", flags);
+      return 0;
     case "gate":
       return commandGate();
     case "all":
       await commandGen(flags.nodeCounts);
       await commandMeasure("parse", flags);
       await commandMeasure("render", flags);
+      await commandMeasure("patch", flags);
       return commandGate();
     case undefined:
       log(
-        "usage: node benchmarks/runner/cli.mjs <gen|parse|render|gate|all> [--nodes=...] [--iterations=...]",
+        "usage: node benchmarks/runner/cli.mjs <gen|parse|render|patch|gate|all> [--nodes=...] [--iterations=...]",
       );
       return 1;
     default:

@@ -22,7 +22,7 @@
  */
 
 import type { Document, Layer, Mat2D, Node, NodeId, SceneNode } from "@stackits/shared-types";
-import { multiply } from "@stackits/shared-types";
+import { multiply, readNodeTable } from "@stackits/shared-types";
 
 /** A node together with the context needed to address it. */
 export interface NodeHit {
@@ -36,8 +36,29 @@ export interface NodeHit {
   readonly worldTransform: Mat2D;
 }
 
-/** The node table, named once so signatures stay readable. */
-export type NodeTable = Readonly<Record<NodeId, SceneNode>>;
+/** A plain id-keyed node lookup; the runtime `NodeTable` capability is named in shared-types. */
+export type NodeLookup = Readonly<Record<NodeId, SceneNode>>;
+
+/**
+ * Visit every stored node exactly once, without enumerating a plain-record copy.
+ *
+ * When `doc.nodes` is a core-built table this walks its buckets directly (no `ownKeys` on the
+ * read-only Proxy, which would be O(N) per call). A document reconstructed from disk has no table
+ * capability, so it falls back to `Object.entries` on the plain record.
+ */
+export function forEachDocumentNode(
+  doc: Document,
+  visit: (id: NodeId, node: SceneNode) => void,
+): void {
+  const table = readNodeTable(doc.nodes);
+  if (table !== null) {
+    table.forEach(visit);
+    return;
+  }
+  for (const [id, node] of Object.entries(doc.nodes) as Array<[NodeId, SceneNode]>) {
+    visit(id, node);
+  }
+}
 
 /**
  * Depth-first walk over every node in the document, in paint order.
@@ -58,7 +79,7 @@ export function* walkNodes(doc: Document): Generator<NodeHit> {
  * @param layer - The layer whose `childIds` seed the walk.
  * @param nodes - The document's node table; ids absent from it are skipped.
  */
-export function* walkLayer(layer: Layer, nodes: NodeTable): Generator<NodeHit> {
+export function* walkLayer(layer: Layer, nodes: NodeLookup): Generator<NodeHit> {
   const stack: Array<{
     readonly node: SceneNode;
     readonly ancestors: readonly NodeId[];
@@ -137,7 +158,8 @@ export function countNodes(doc: Document): number {
  * everything stored. The two disagreeing is a defect (an orphaned node), which is why both exist.
  */
 export function countStoredNodes(doc: Document): number {
-  return Object.keys(doc.nodes).length;
+  const table = readNodeTable(doc.nodes);
+  return table === null ? Object.keys(doc.nodes).length : table.size;
 }
 
 /** Collect every reachable id in the document; used by the uniqueness invariant check. */
@@ -162,12 +184,13 @@ export function findDuplicateIds(doc: Document): NodeId[] {
   }
 
   // The table's keys cannot repeat, so a duplicate here can only mean a stored node whose key and
-  // whose `id` field disagree — which is why both are checked.
-  for (const [key, node] of Object.entries(doc.nodes)) {
+  // whose `id` field disagree — which is why both are checked. `forEachDocumentNode` keeps this
+  // O(N) over buckets instead of materialising an entries array through the Proxy's `ownKeys`.
+  forEachDocumentNode(doc, (key, node) => {
     if (key !== node.id) duplicates.add(node.id);
     if (seen.has(node.id)) duplicates.add(node.id);
     seen.add(node.id);
-  }
+  });
 
   return [...duplicates];
 }

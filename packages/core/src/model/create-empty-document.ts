@@ -26,6 +26,7 @@ import type { CanvasInfo, DocumentModel, Layer } from "@stackits/shared-types";
 import { DOCUMENT_SCHEMA_VERSION, IDENTITY } from "@stackits/shared-types";
 
 import { mintId } from "../ids.js";
+import { createEmptyNodeTable } from "./node-table.js";
 
 /** Optional identity for a new document; every field has a documented default. */
 export interface CreateEmptyDocumentOptions {
@@ -43,7 +44,8 @@ export interface CreateEmptyDocumentOptions {
  *
  * @param canvas - Page geometry. `width` and `height` must be finite and positive.
  * @param options - Optional document identity.
- * @returns A document with `schemaVersion: 2`, one layer named `"Layer 1"`, and `nodes: {}`.
+ * @returns A document with `schemaVersion: 2`, one layer named `"Layer 1"`, and an empty node table
+ *          whose `view` still compares equal to `{}` for plain-record readers.
  * @throws RangeError when a canvas dimension is not a positive finite number, or the name is blank.
  */
 export function createEmptyDocument(
@@ -77,7 +79,7 @@ export function createEmptyDocument(
     // the type's documented rule — the writer is where a concrete unit gets stamped.
     canvas: { ...canvas },
     layers: [layer],
-    nodes: {},
+    nodes: createEmptyNodeTable().view,
     // No reusable definitions or assets yet; both are required so every document states them
     // explicitly rather than relying on a reader's default.
     components: {},

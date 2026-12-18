@@ -43,6 +43,14 @@ export const BUDGETS = Object.freeze({
     "fixture-20000.svg": Object.freeze({ "latencyMs.p95": 120 }),
     "fixture-200000.svg": Object.freeze({ "latencyMs.p95": 1200 }),
   }),
+  // A single node edit must stay inside one 60 fps frame (~16 ms) and comfortably under the
+  // story's 5 ms gate, even at the 200 000-node ceiling. The bucket table writes O(1) buckets
+  // regardless of document size, so the same tight budget applies to every fixture.
+  patch: Object.freeze({
+    "fixture-1000.svg": Object.freeze({ "latencyMs.p95": 5 }),
+    "fixture-20000.svg": Object.freeze({ "latencyMs.p95": 5 }),
+    "fixture-200000.svg": Object.freeze({ "latencyMs.p95": 5 }),
+  }),
 });
 
 /**
@@ -132,7 +140,7 @@ export function evaluateResult(result) {
  *   passed: number,
  * }>}
  */
-export async function runGate({ derivedDir, suites = ["parse", "render"] }) {
+export async function runGate({ derivedDir, suites = ["parse", "render", "patch"] }) {
   /** @type {GateCheck[]} */
   const checks = [];
   /** @type {string[]} */

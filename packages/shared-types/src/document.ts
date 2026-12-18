@@ -407,6 +407,48 @@ export interface DocumentModel {
 /** Historical spelling kept as a type-level alias; identical to {@link DocumentModel}. */
 export type Document = DocumentModel;
 
+/**
+ * Capability key carried by a core-built node table (S0-4.1b, ADR 0008/0009).
+ *
+ * `DocumentModel.nodes` stays a plain `Readonly<Record<NodeId, SceneNode>>` in the contract — buckets
+ * are an implementation detail of `@stackits/core` and never enter this package's public types or the
+ * persisted format. A table built by `createNodeTable` additionally answers to this symbol, letting
+ * contract-only modules such as `commands.ts` take an O(1) write path without depending on `core`.
+ *
+ * `Symbol.for` is deliberate: the key must be identical across package copies (and across a future
+ * WASM boundary), not a fresh per-module symbol.
+ */
+export const NODE_TABLE: unique symbol = Symbol.for("stackits.nodeTable");
+
+/**
+ * The runtime node-table capability, expressed without exposing its bucket layout.
+ *
+ * Consumers that only read `nodes[id]` can keep doing so through {@link NodeTable.view}. Writers use
+ * {@link NodeTable.withNode} / {@link NodeTable.withoutNode}, which return a NEW table — the original
+ * stays valid, which is what makes undo cheap (rule 5).
+ */
+export interface NodeTable {
+  readonly size: number;
+  /** Read-only, plain-object-shaped view; safe for every existing `nodes[id]` reader. */
+  readonly view: Readonly<Record<NodeId, SceneNode>>;
+  get(id: NodeId): SceneNode | undefined;
+  has(id: NodeId): boolean;
+  withNode(id: NodeId, node: SceneNode): NodeTable;
+  withoutNode(id: NodeId): NodeTable;
+  forEach(visit: (id: NodeId, node: SceneNode) => void): void;
+}
+
+/**
+ * Read the runtime table capability from a `nodes` value.
+ *
+ * @returns The table when `nodes` was built by `@stackits/core`, otherwise `null`. Callers MUST keep
+ *          the plain-record fallback: a document reconstructed from disk (S0-4.2) has no capability.
+ */
+export function readNodeTable(nodes: Readonly<Record<NodeId, SceneNode>>): NodeTable | null {
+  const candidate = (nodes as Partial<Record<symbol, NodeTable>>)[NODE_TABLE];
+  return candidate ?? null;
+}
+
 /** Narrow a node to a specific kind without an unchecked cast at every call site. */
 export function isNodeOfKind<K extends NodeKind>(
   node: SceneNode,

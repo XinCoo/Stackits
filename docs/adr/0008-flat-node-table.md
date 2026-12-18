@@ -77,3 +77,19 @@ S0-4.1 前置调研的实测数据（20 万节点，同一台机器、同一 Nod
   不符、环、`layerOrder` 与 `layers` 不符、transform 非有限数。
 - 20 万节点下的门禁数据来自 S0-4.1 前置调研；分桶表的实测需在 S0-4.1b 重跑并以 `benchmarks/derived/`
   报告（目标文件 `benchmarks/derived/patch-bench.json`）为准，本 ADR 的数字只用于说明**为什么**改，不用于声明改完就达标。
+
+## S0-4.1b 实装与实测结论（2026-12-18）
+
+ADR 0008 的分桶表在 S0-4.1b 落地为 `packages/core/src/model/node-table.ts`：512 桶、`Math.imul` 31 多项式哈希、
+写时只复制一个桶、对外暴露的结构可枚举只读 Proxy 视图（`doc.nodes[id]` 读取不变）。`createEmptyDocument`
+创建的空文档即持有该表；既有纯 `Record` 文档经 `readNodeTable` 返回 `null` 后走原路径，兼容不破。
+
+实测（`pnpm bench:patch`，同一台机器，20 次迭代，报告 `benchmarks/derived/patch-bench.json`；两次运行区间）：
+
+| 实现                              | 20 万节点单次编辑 p50 | p95            | 相对 5ms 门禁   |
+| --------------------------------- | --------------------- | -------------- | --------------- |
+| 分桶表（实装，含 Proxy 视图构建） | 0.095–0.12 ms         | 0.114–0.134 ms | 余量约 35–40 倍 |
+| 朴素 spread 基线（同进程对照）    | 152.5–217.9 ms        | 172.3–243.5 ms | 超 30–48 倍     |
+
+`bench:gate` 对 1000 / 20000 / 200000 三档均设 `latencyMs.p95` ≤ 5ms 预算，实测全部通过；基线仅作对照，不设预算。
+至此 ADR 0008 的"0.11ms 为调研数据、实装需重跑"口径已闭合，数据以 `benchmarks/derived/patch-bench.json` 为准。

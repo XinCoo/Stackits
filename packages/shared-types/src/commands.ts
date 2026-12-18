@@ -10,6 +10,7 @@
  */
 
 import type { DocumentModel, NodeId } from "./document.js";
+import { readNodeTable } from "./document.js";
 import type { Matrix } from "./matrix.js";
 
 /** Stable identifier for a command instance, so history entries can be referenced and merged. */
@@ -284,11 +285,12 @@ export interface MoveNodeCommand extends Command<DocumentModel> {
 export function createMoveNodeCommand(input: MoveNodeInput): MoveNodeCommand {
   const label = input.label ?? "Move node";
 
-  // One node table entry is replaced; no ancestor is copied, and no sibling list is touched. On a
-  // 200k-node document that is the difference between O(1) and O(depth x fanout) per edit, which is
-  // why the model moved to a flat table in schema v2 (ADR 0008). Substituting an unknown id is a
-  // no-op rather than an error: a command may outlive the node it targets (redo after a delete that
-  // was undone in another order), and `commands` never invent nodes.
+  // One node table entry is replaced; no ancestor is copied, and no sibling list is touched. When the
+  // document was built by `@stackits/core`, its table copies one 512th of the keys (S0-4.1b, ADR
+  // 0009); a document reconstructed from disk is a plain record and falls back to a full spread.
+  // Substituting an unknown id is a no-op rather than an error: a command may outlive the node it
+  // targets (redo after a delete that was undone in another order), and `commands` never invent
+  // nodes.
   const replaceTransform = (document: DocumentModel, transform: Matrix): DocumentModel => {
     // `MoveNodeInput.nodeId` stays a plain string: it is a UI-facing input, and forcing callers to
     // brand every literal before calling would be noise. The table itself is keyed by `NodeId`, so the
@@ -296,6 +298,10 @@ export function createMoveNodeCommand(input: MoveNodeInput): MoveNodeCommand {
     const key = input.nodeId as NodeId;
     const previous = document.nodes[key];
     if (previous === undefined) return document;
+    const table = readNodeTable(document.nodes);
+    if (table !== null) {
+      return { ...document, nodes: table.withNode(key, { ...previous, transform }).view };
+    }
     return {
       ...document,
       nodes: { ...document.nodes, [key]: { ...previous, transform } },

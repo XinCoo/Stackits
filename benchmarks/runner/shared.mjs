@@ -18,11 +18,14 @@ export const FILE_NAMES = Object.freeze({
   gen: "gen.json",
   parse: "parse.json",
   render: "render.json",
+  patch: "patch-bench.json",
   gate: "gate.json",
 });
 
 /** Suite names the runner knows how to execute. */
-export const SUITE_NAMES = Object.freeze(/** @type {const} */ (["gen", "parse", "render", "gate"]));
+export const SUITE_NAMES = Object.freeze(
+  /** @type {const} */ (["gen", "parse", "render", "patch", "gate"]),
+);
 
 /**
  * Rounds a millisecond value to one third of a decimal place worth of noise (3 decimals).
