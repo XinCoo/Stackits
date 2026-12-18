@@ -25,3 +25,8 @@ apps/desktop/src-tauri/gen/schemas
 # AGENTS.md 第一节是【P0总纲】原文，要求逐字保留；Prettier 会在【…】标题后插入空行、
 # 把列表重排，等于改写约束文本本身。这个文件由人工维护，不交给格式化工具。
 AGENTS.md
+
+# Agent worktrees are separate checkouts of this repository (git worktree under .agents/).
+# Their formatting is their own branch's business; the main tree's format gate must not
+# rewrite or score another branch's working files.
+.agents

@@ -42,6 +42,10 @@ export default tseslint.config(
       "**/target/**",
       "benchmarks/derived/**",
       "**/*.d.ts",
+      // Agent worktrees are separate checkouts of this repository. They are linted by their own
+      // branch's gates, so the main tree's lint gate must not score another branch's half-finished
+      // code - a red gate that belongs to a different branch is a red gate people learn to bypass.
+      ".agents/**",
     ],
   },
 
