@@ -13,6 +13,10 @@
 export * from "./boot.js";
 export * from "./tauri-bridge.js";
 export * from "./project-worker.js";
+export * from "./open-flow.js";
+export * from "./runtime.js";
+export * from "./viewport-math.js";
+export * from "./viewport-sync.js";
 
 export * from "./layout/metrics.js";
 export * from "./theme.js";
@@ -22,5 +26,6 @@ export * from "./stores/app-store.js";
 export * from "./stores/document-store.js";
 export * from "./stores/history-store.js";
 export * from "./stores/editor-stores.js";
+export * from "./stores/io-status-store.js";
 
 export * from "./shortcuts/bindings.js";

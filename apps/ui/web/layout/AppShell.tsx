@@ -33,20 +33,24 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import type { ReactElement, ReactNode } from "react";
+import type { PointerEvent as ReactPointerEvent, ReactElement, ReactNode } from "react";
+import type { WheelEvent as ReactWheelEvent } from "react";
 
 import { createShortcutRegistry } from "@stackits/core";
 import {
   ZOOM_STEP,
   comboFor,
+  createIoStatusStore,
   dispatchShortcut,
   isDesktopHost,
   nextThemeLabel,
+  panBy,
   registerShellShortcuts,
+  zoomAt,
 } from "@stackits/ui";
 import type { EditorActions } from "@stackits/ui";
 
-import { useEditorStores, useStoreSelector } from "../stores-context.js";
+import { useEditorRuntime, useEditorStores, useStoreSelector } from "../stores-context.js";
 import { documentLabel } from "./document-label.js";
 import { Splitter } from "./Splitter.js";
 
@@ -57,6 +61,12 @@ import { Splitter } from "./Splitter.js";
  * `mount(hostElementId: string)`), and both halves must agree on the spelling.
  */
 export const CANVAS_HOST_ID = "stackits-canvas";
+
+/**
+ * Stable stand-in for the IO store before the renderer boots (layout-only tests) so hooks are never
+ * called conditionally.
+ */
+const EMPTY_IO_STORE = createIoStatusStore();
 
 /**
  * Report that a shortcut binding fired against a placeholder handler.
@@ -89,6 +99,7 @@ export interface AppShellProps {
  */
 export function AppShell(props: AppShellProps): ReactElement {
   const stores = useEditorStores();
+  const runtime = useEditorRuntime();
   const app = stores.app;
 
   const layout = useStoreSelector(app, (state) => state.fittedLayout);
@@ -98,6 +109,7 @@ export function AppShell(props: AppShellProps): ReactElement {
   const currentFilePath = useStoreSelector(app, (state) => state.currentFilePath);
   const storageDegraded = useStoreSelector(app, (state) => state.storageDegraded);
   const canvasSize = useStoreSelector(app, (state) => state.canvasSize);
+  const ioState = useStoreSelector(runtime?.io ?? EMPTY_IO_STORE, (state) => state);
 
   const docState = useStoreSelector(stores.doc, (state) => state.doc);
   const dirty = useStoreSelector(stores.doc, (state) => state.dirty);
@@ -106,6 +118,7 @@ export function AppShell(props: AppShellProps): ReactElement {
 
   const rowRef = useRef<HTMLDivElement | null>(null);
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
 
   // One measurement: the row's own size. The store owns the fit, the component only reports what it
   // can see. A missing `ResizeObserver` (jsdom, an old webview) leaves the store on its fallback.
@@ -138,10 +151,51 @@ export function AppShell(props: AppShellProps): ReactElement {
     node.dataset["mountCount"] = String(mountCount.current);
   }, []);
 
+  const onCanvasWheel = useCallback(
+    (event: ReactWheelEvent<HTMLDivElement>): void => {
+      event.preventDefault();
+      const rect = event.currentTarget.getBoundingClientRect();
+      const state = app.getState();
+      state.setViewport(
+        zoomAt(
+          state.viewport,
+          event.clientX - rect.left,
+          event.clientY - rect.top,
+          event.deltaY,
+          ZOOM_STEP,
+        ),
+      );
+    },
+    [app],
+  );
+
+  const onCanvasPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (event.button !== 0) return;
+    dragRef.current = { x: event.clientX, y: event.clientY };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  }, []);
+
+  const onCanvasPointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>): void => {
+      const start = dragRef.current;
+      if (start === null) return;
+      const state = app.getState();
+      state.setViewport(panBy(state.viewport, event.clientX - start.x, event.clientY - start.y));
+      dragRef.current = { x: event.clientX, y: event.clientY };
+    },
+    [app],
+  );
+
+  const onCanvasPointerUp = useCallback((event: ReactPointerEvent<HTMLDivElement>): void => {
+    dragRef.current = null;
+    event.currentTarget.releasePointerCapture?.(event.pointerId);
+  }, []);
+
   const actions = useMemo<EditorActions>(
     () => ({
       open: (): void => {
         announceShortcut(`open (${comboFor("open") ?? "?"})`);
+        void runtime?.openFile();
       },
       save: (): void => {
         announceShortcut("save");
@@ -167,7 +221,7 @@ export function AppShell(props: AppShellProps): ReactElement {
         announceShortcut("zoom reset");
       },
     }),
-    [app, stores],
+    [app, runtime, stores],
   );
 
   // One registry per shell, populated on mount. `registerShellShortcuts` hands back a disposer that
@@ -204,6 +258,19 @@ export function AppShell(props: AppShellProps): ReactElement {
               *
             </span>
           ) : null}
+        </span>
+
+        <span className="shell__bar-group">
+          <button
+            type="button"
+            onClick={() => {
+              void runtime?.openFile();
+            }}
+            disabled={runtime === null || ioState.phase === "parsing"}
+            title="Open SVG or .stackits"
+          >
+            Open
+          </button>
         </span>
 
         <span className="shell__bar-group">
@@ -279,6 +346,10 @@ export function AppShell(props: AppShellProps): ReactElement {
             ref={setCanvasHost}
             className="canvas-host"
             aria-label="Canvas host"
+            onWheel={onCanvasWheel}
+            onPointerDown={onCanvasPointerDown}
+            onPointerMove={onCanvasPointerMove}
+            onPointerUp={onCanvasPointerUp}
           >
             <p className="pane__hint">
               {docState === null
@@ -305,6 +376,32 @@ export function AppShell(props: AppShellProps): ReactElement {
         <span>Zoom {Math.round(scale * 100)}%</span>
         <span className="shell__sep">|</span>
         <span>{canvasSize.width === 0 ? "canvas unmeasured" : "canvas ready"}</span>
+        {ioState.phase !== "idle" ? (
+          <>
+            <span className="shell__sep">|</span>
+            <span className="shell__progress" role="status">
+              {ioState.phase}
+              {ioState.progress === null
+                ? ""
+                : ` ${ioState.progress.processedNodes}/${ioState.progress.totalNodes}`}
+            </span>
+          </>
+        ) : null}
+        {ioState.error === null ? null : (
+          <span className="shell__error" role="alert">
+            {ioState.error.code}
+          </span>
+        )}
+        {ioState.security === null ? null : (
+          <span className="shell__security" title={ioState.security.warnings.join("\n")}>
+            security: {ioState.security.stripped.length} stripped
+          </span>
+        )}
+        {ioState.warnings.length === 0 ? null : (
+          <span className="shell__warning" title={ioState.warnings.join("\n")}>
+            {ioState.warnings.length} warnings
+          </span>
+        )}
         <span className="shell__sep">|</span>
         <span className="shell__path">{currentFilePath ?? "untitled"}</span>
         <span className="shell__sep">|</span>

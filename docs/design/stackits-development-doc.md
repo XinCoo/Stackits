@@ -12,6 +12,7 @@
 | V0.2 | 2026-12-09 | 新增混合语言策略（Tauri IPC 为主 + WASM 为辅，禁 napi/sidecar 兜底）；跨语言契约铁律 1–3 | 对话                    |
 | V0.3 | 2026-12-10 | **MVP 仅 Windows**；macOS 移入 P1；Linux 更远期                                          | `b2b2e19`（2026-12-08） |
 | V0.4 | 2026-12-18 | Konva 后端以单文件豁免接入，接口零泄漏且 transform 扁平；新增 ADR 0011                   | S0-5.2（`HEAD`）        |
+| V0.5 | 2026-12-19 | 打开→解析→渲染端到端：runtime 组合点、独立 IO store、视口单向同步；新增 ADR 0013         | S0-UI-1（工作树）       |
 
 ## 1. 产品定位
 
@@ -106,14 +107,15 @@ UI（React）→ 编辑器核心（命令/选择/撤销）→ 文档模型（唯
 
 ## 10. ADR 索引
 
-| ID   | 决策                                              | 文件                                    |
-| ---- | ------------------------------------------------- | --------------------------------------- |
-| 0001 | Monorepo 结构 + workspace 成员演进                | `docs/adr/0001-monorepo.md`             |
-| 0002 | 混合语言策略                                      | `docs/adr/0002-hybrid-language.md`      |
-| 0003 | 属性命名空间归一化为 local name                   | `docs/adr/0003-namespace-localname.md`  |
-| 0004 | 命名别名 shim（`node.ts`/`mat2d.ts`）             | `docs/adr/0004-naming-aliases.md`       |
-| 0005 | 契约分层（IPC 上提 contracts，域结构留 parser）   | `docs/adr/0005-contracts-layering.md`   |
-| 0006 | `FlatNode.kind` 保持 String + NodeKind 派生分类层 | `docs/adr/0006-flatnode-kind-string.md` |
+| ID   | 决策                                              | 文件                                           |
+| ---- | ------------------------------------------------- | ---------------------------------------------- |
+| 0001 | Monorepo 结构 + workspace 成员演进                | `docs/adr/0001-monorepo.md`                    |
+| 0002 | 混合语言策略                                      | `docs/adr/0002-hybrid-language.md`             |
+| 0003 | 属性命名空间归一化为 local name                   | `docs/adr/0003-namespace-localname.md`         |
+| 0004 | 命名别名 shim（`node.ts`/`mat2d.ts`）             | `docs/adr/0004-naming-aliases.md`              |
+| 0005 | 契约分层（IPC 上提 contracts，域结构留 parser）   | `docs/adr/0005-contracts-layering.md`          |
+| 0006 | `FlatNode.kind` 保持 String + NodeKind 派生分类层 | `docs/adr/0006-flatnode-kind-string.md`        |
+| 0013 | 打开流程编排与视口同步的运行时组合                | `docs/adr/0013-ui-open-runtime-composition.md` |
 
 ## 11. 已锁定决策速查
 

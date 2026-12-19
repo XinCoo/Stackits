@@ -25,9 +25,38 @@ import { useStore } from "zustand";
 import type { StoreApi } from "zustand/vanilla";
 import type { EditorStores } from "@stackits/ui";
 import { DARK_MEDIA_QUERY, THEME_ATTRIBUTE } from "@stackits/ui";
+import type { EditorRuntime } from "@stackits/ui";
 
 /** Context value: the wired store bundle. `null` outside a provider. */
 const EditorStoresContext = createContext<EditorStores | null>(null);
+
+/** Context value: the runtime assembled after boot. `null` before the renderer mounts. */
+const EditorRuntimeContext = createContext<EditorRuntime | null>(null);
+
+/** Props for {@link EditorRuntimeProvider}. */
+export interface EditorRuntimeProviderProps {
+  readonly runtime: EditorRuntime | null;
+  readonly children: ReactNode;
+}
+
+/** Publish the runtime to the React tree. */
+export function EditorRuntimeProvider(props: EditorRuntimeProviderProps): ReactElement {
+  return (
+    <EditorRuntimeContext.Provider value={props.runtime}>
+      {props.children}
+    </EditorRuntimeContext.Provider>
+  );
+}
+
+/**
+ * Read the runtime, or `null` before boot / in a test that renders the shell alone.
+ *
+ * Unlike the stores context this is deliberately nullable: `AppShell` must remain mountable in the
+ * S0-3.1 layout tests, where no renderer is booted.
+ */
+export function useEditorRuntime(): EditorRuntime | null {
+  return useContext(EditorRuntimeContext);
+}
 
 /** Props for {@link EditorStoresProvider}. */
 export interface EditorStoresProviderProps {
