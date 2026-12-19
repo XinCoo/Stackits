@@ -21,8 +21,8 @@ use stackits_contracts::{
     IpcResponse, Manifest, ProjectFrameHeader, SaveFrameMeta, TransferMode,
 };
 use stackits_parser::contracts::{
-    Diagnostic, DiagnosticLevel, FlatAst, FlatNode, ParseOptions, ParseStats, SecurityReport,
-    StrippedItem,
+    Diagnostic, DiagnosticLevel, FlatAst, FlatNode, ParseOptions, ParseProgress, ParseStats,
+    ParseSvgRequest, ParseSvgResponse, SecurityReport, StrippedItem,
 };
 
 fn repo_root() -> PathBuf {
@@ -74,6 +74,24 @@ fn parse_stats_roundtrip() {
     assert_eq!(stats.node_count, 42);
     assert_eq!(stats.max_depth, 7);
     assert!((stats.duration_ms - 12.5).abs() < f64::EPSILON);
+}
+
+#[test]
+fn parse_command_contracts_roundtrip() {
+    let request: ParseSvgRequest = deserialize("parse-svg-request");
+    assert_eq!(request.path, "C:\\data\\figures\\panel.svg");
+    let options = request.options.expect("options present in this fixture");
+    assert!(options.strip_external);
+    assert!(options.strip_scripts);
+
+    let response: ParseSvgResponse = deserialize("parse-svg-response");
+    assert_eq!(response.ast.nodes.len(), 1);
+    assert_eq!(response.stats.node_count, 1);
+
+    let progress: ParseProgress = deserialize("parse-progress");
+    assert_eq!(progress.processed_nodes, 4096);
+    assert_eq!(progress.total_nodes, 200_000);
+    assert!(!progress.done);
 }
 
 #[test]

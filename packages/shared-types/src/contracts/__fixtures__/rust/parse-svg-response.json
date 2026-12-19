@@ -1,0 +1,27 @@
+{
+  "ast": {
+    "nodes": [
+      {
+        "id": 1,
+        "parent": -1,
+        "kind": "svg",
+        "attrs": [],
+        "children": [],
+        "text": null
+      }
+    ],
+    "rootIds": [
+      1
+    ],
+    "diagnostics": [],
+    "security": {
+      "stripped": [],
+      "warnings": []
+    }
+  },
+  "stats": {
+    "nodeCount": 1,
+    "maxDepth": 0,
+    "durationMs": 2.5
+  }
+}

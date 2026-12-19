@@ -26,7 +26,7 @@
 import Konva from "konva";
 
 import type { DocumentModel, Matrix, NodeId, SceneNode } from "@stackits/shared-types";
-import { decompose, multiply } from "@stackits/shared-types";
+import { decompose, isContainerNode, multiply } from "@stackits/shared-types";
 
 import type {
   ExportOptions,
@@ -222,7 +222,8 @@ export const DEFAULT_DEPS: KonvaBackendDependencies = {
           name: `${attrs.name}:component:${node.componentId}`,
         });
       case "group":
-        throw new RendererCapabilityError("drawing a group node as a shape");
+      case "svg":
+        throw new RendererCapabilityError("drawing a container node as a shape");
     }
   },
 };
@@ -547,8 +548,14 @@ export class KonvaBackend implements RendererBackend {
       if (node === undefined) continue;
       if (!isNodeDrawable(node, options, parentOpacity > 0)) continue;
       const opacity = parentOpacity * node.opacity;
-      if (node.kind === "group") {
-        this.walk(node.childIds, doc, layerId, layerTransform, opacity, options);
+      if (isContainerNode(node)) {
+        // Container nodes (`svg` root and `group`) propagate paint order and opacity but draw no
+        // shape of their own. The `<svg>` viewport is the canvas (ADR 0012).
+        // The svg root contributes its own resolved matrix exactly once; groups keep the parent
+        // matrix because their children already store resolved coordinates (rule 3).
+        const childTransform =
+          node.kind === "svg" ? multiply(layerTransform, node.transform) : layerTransform;
+        this.walk(node.childIds, doc, layerId, childTransform, opacity, options);
         continue;
       }
       const shape = this.deps.createShape(

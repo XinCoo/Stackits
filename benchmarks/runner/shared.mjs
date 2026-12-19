@@ -17,6 +17,7 @@
 export const FILE_NAMES = Object.freeze({
   gen: "gen.json",
   parse: "parse.json",
+  "parse-model": "parse-model.json",
   render: "render.json",
   patch: "patch-bench.json",
   gate: "gate.json",

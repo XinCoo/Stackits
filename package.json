@@ -23,6 +23,7 @@
     "bench": "node benchmarks/runner/cli.mjs all",
     "bench:gen": "node benchmarks/files/generate.mjs && node benchmarks/files/count-nodes.mjs --check && node benchmarks/runner/cli.mjs gen",
     "bench:parse": "node benchmarks/runner/cli.mjs parse",
+    "bench:parse-model": "node benchmarks/runner/cli.mjs parse-model",
     "bench:parse:native": "cargo bench -p stackits-parser --bench parse-svg-bench",
     "bench:render": "node benchmarks/runner/cli.mjs render",
     "bench:patch": "node benchmarks/runner/cli.mjs patch",

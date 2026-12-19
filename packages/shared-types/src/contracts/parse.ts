@@ -97,3 +97,33 @@ export type StrippedItem = z.infer<typeof StrippedItemSchema>;
 export type SecurityReport = z.infer<typeof SecurityReportSchema>;
 export type FlatNode = z.infer<typeof FlatNodeSchema>;
 export type FlatAst = z.infer<typeof FlatAstSchema>;
+
+/** Request for the `parse_svg_file` host command: an already-validated local path plus options. */
+export const ParseSvgRequestSchema = z
+  .object({
+    path: z.string().min(1),
+    options: ParseOptionsSchema.optional(),
+  })
+  .strict();
+
+/** Response from `parse_svg_file`: the flat AST and its parse statistics. */
+export const ParseSvgResponseSchema = z
+  .object({
+    ast: FlatAstSchema,
+    stats: ParseStatsSchema,
+  })
+  .strict();
+
+/** One progress slice emitted while a flat AST is turned into a document model. */
+export const ParseProgressSchema = z
+  .object({
+    processedNodes: z.number().int().nonnegative(),
+    totalNodes: z.number().int().nonnegative(),
+    diagnosticCount: z.number().int().nonnegative(),
+    done: z.boolean(),
+  })
+  .strict();
+
+export type ParseSvgRequest = z.infer<typeof ParseSvgRequestSchema>;
+export type ParseSvgResponse = z.infer<typeof ParseSvgResponseSchema>;
+export type ParseProgress = z.infer<typeof ParseProgressSchema>;

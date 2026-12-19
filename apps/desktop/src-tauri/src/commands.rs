@@ -15,6 +15,7 @@
 #![allow(clippy::needless_pass_by_value)]
 
 use std::path::PathBuf;
+use std::time::Instant;
 
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request, Response};
@@ -30,7 +31,7 @@ use crate::recent;
 use crate::state::AppState;
 use stackits_contracts::ProjectFrameHeader;
 use stackits_geom::Vec2;
-use stackits_parser::contracts::AppError;
+use stackits_parser::contracts::{AppError, ParseOptions, ParseStats, ParseSvgResponse};
 
 /// Entry in the recent list as seen by the frontend. Field names are camelCase at the IPC boundary.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -291,6 +292,81 @@ pub async fn save_stackits_dialog(
 #[must_use]
 pub fn get_recent_files(state: State<'_, AppState>) -> Vec<RecentFile> {
     list_recent_files(state)
+}
+
+/// Parse a local `.svg` file into a flat AST on the host's blocking pool (S0-6.2).
+///
+/// The frontend never reads SVG bytes itself: Rust owns the streaming parser and the security
+/// policy (architecture rules 6 and 8). Because this command moves the whole `FlatAst` in one
+/// JSON envelope, the TypeScript side must slice it into document-model batches without blocking
+/// the UI thread. The host side is `spawn_blocking`, so the parse itself cannot produce a Long Task.
+///
+/// # Errors
+///
+/// * `IPC_INVALID_ARG` when the path is blank or does not name an `.svg` file.
+/// * `PROJECT_IO` when the file cannot be read or the blocking task is cancelled.
+/// * Every parse error carries a stable `PARSE_*` code from `stackits-contracts`.
+#[tauri::command]
+pub async fn parse_svg_file(
+    path: String,
+    options: Option<ParseOptions>,
+) -> Result<ParseSvgResponse, AppError> {
+    let resolved = paths::validate_open_path(Some(path))?;
+    if paths::extension_of(&resolved.to_string_lossy()).as_deref() != Some("svg") {
+        return Err(app_error(
+            error_codes::IPC_INVALID_ARG,
+            "parse_svg_file requires an .svg path (use load_stackits_file for .stackits)",
+        ));
+    }
+
+    let options = options.unwrap_or(ParseOptions {
+        strip_external: false,
+        strip_scripts: false,
+        max_nodes: None,
+    });
+
+    tauri::async_runtime::spawn_blocking(move || -> Result<ParseSvgResponse, AppError> {
+        let bytes = std::fs::read(&resolved).map_err(|error| {
+            app_error(
+                error_codes::PROJECT_IO,
+                format!("cannot read {}: {error}", resolved.display()),
+            )
+        })?;
+        let started = Instant::now();
+        let ast = stackits_parser::parse_svg_bytes(&bytes, &options)?;
+        let node_count = ast.nodes.len() as u64;
+        let mut parent_of: std::collections::HashMap<u64, i64> =
+            std::collections::HashMap::with_capacity(ast.nodes.len());
+        for node in &ast.nodes {
+            parent_of.insert(node.id, node.parent);
+        }
+        let mut max_depth = 0_u64;
+        for node in &ast.nodes {
+            let mut depth = 0_u64;
+            let mut cursor = node.parent;
+            while cursor >= 0 && depth <= node_count {
+                depth += 1;
+                let Some(parent) = parent_of.get(&(cursor as u64)) else {
+                    break;
+                };
+                cursor = *parent;
+            }
+            max_depth = max_depth.max(depth);
+        }
+        let stats = ParseStats {
+            node_count,
+            max_depth,
+            duration_ms: started.elapsed().as_secs_f64() * 1000.0,
+        };
+        Ok(ParseSvgResponse { ast, stats })
+    })
+    .await
+    .map_err(|error| {
+        app_error(
+            error_codes::PROJECT_IO,
+            format!("parse task failed: {error}"),
+        )
+    })?
 }
 
 /// Add a path to the recent list.

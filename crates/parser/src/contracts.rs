@@ -141,3 +141,38 @@ pub struct FlatAst {
     /// Security policy outcome.
     pub security: SecurityReport,
 }
+
+/// Request for the `parse_svg_file` host command. Mirror of `ParseSvgRequestSchema`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ParseSvgRequest {
+    /// Local path, already validated by `paths::validate_open_path`.
+    pub path: String,
+    /// Parse/policy options; absent means Rust defaults from `ParseOptions`.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub options: Option<ParseOptions>,
+}
+
+/// Response from `parse_svg_file`. Mirror of `ParseSvgResponseSchema`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ParseSvgResponse {
+    /// Flattened, policy-filtered AST.
+    pub ast: FlatAst,
+    /// Parse timing and volume.
+    pub stats: ParseStats,
+}
+
+/// One progress slice during model construction. Mirror of `ParseProgressSchema`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ParseProgress {
+    /// Nodes folded into the document so far.
+    pub processed_nodes: u64,
+    /// Total nodes in the flat AST.
+    pub total_nodes: u64,
+    /// Diagnostics accumulated so far.
+    pub diagnostic_count: u64,
+    /// True on the final slice.
+    pub done: bool,
+}

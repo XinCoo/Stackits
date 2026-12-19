@@ -38,8 +38,8 @@ use stackits_contracts::{
     IpcRequest, IpcResponse, IpcSuccess, Manifest, ProjectFrameHeader, SaveFrameMeta, TransferMode,
 };
 use stackits_parser::contracts::{
-    Diagnostic, DiagnosticLevel, FlatAst, FlatNode, ParseOptions, ParseStats, SecurityReport,
-    StrippedItem,
+    Diagnostic, DiagnosticLevel, FlatAst, FlatNode, ParseOptions, ParseProgress, ParseStats,
+    ParseSvgRequest, ParseSvgResponse, SecurityReport, StrippedItem,
 };
 
 /// Repository root, derived from this integration test's manifest directory
@@ -106,6 +106,55 @@ fn generate_rust_contract_fixtures() {
             node_count: 42,
             max_depth: 7,
             duration_ms: 12.5,
+        },
+    );
+    write_fixture(
+        &dir,
+        "parse-svg-request",
+        &ParseSvgRequest {
+            path: "C:\\data\\figures\\panel.svg".to_owned(),
+            options: Some(ParseOptions {
+                strip_external: true,
+                strip_scripts: true,
+                max_nodes: None,
+            }),
+        },
+    );
+    write_fixture(
+        &dir,
+        "parse-svg-response",
+        &ParseSvgResponse {
+            ast: FlatAst {
+                nodes: vec![FlatNode {
+                    id: 1,
+                    parent: -1,
+                    kind: "svg".to_owned(),
+                    attrs: vec![],
+                    children: vec![],
+                    text: None,
+                }],
+                root_ids: vec![1],
+                diagnostics: vec![],
+                security: SecurityReport {
+                    stripped: vec![],
+                    warnings: vec![],
+                },
+            },
+            stats: ParseStats {
+                node_count: 1,
+                max_depth: 0,
+                duration_ms: 2.5,
+            },
+        },
+    );
+    write_fixture(
+        &dir,
+        "parse-progress",
+        &ParseProgress {
+            processed_nodes: 4096,
+            total_nodes: 200_000,
+            diagnostic_count: 3,
+            done: false,
         },
     );
     write_fixture(

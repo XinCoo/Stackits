@@ -22,7 +22,7 @@
  */
 
 import type { Document, Layer, Mat2D, Node, NodeId, SceneNode } from "@stackits/shared-types";
-import { multiply, readNodeTable } from "@stackits/shared-types";
+import { isContainerNode, multiply, readNodeTable } from "@stackits/shared-types";
 
 /** A node together with the context needed to address it. */
 export interface NodeHit {
@@ -112,7 +112,7 @@ export function* walkLayer(layer: Layer, nodes: NodeLookup): Generator<NodeHit> 
     const worldTransform = multiply(parentTransform, node.transform);
     yield { node, layerId: layer.id, ancestors, depth, worldTransform };
 
-    if (node.kind === "group") {
+    if (isContainerNode(node)) {
       const childAncestors = [...ancestors, node.id];
       for (let index = node.childIds.length - 1; index >= 0; index -= 1) {
         const childId = node.childIds[index];

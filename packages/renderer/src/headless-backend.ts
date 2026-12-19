@@ -6,6 +6,7 @@
  * of backend behaviour (mount guards, viewport bookkeeping).
  */
 
+import { isContainerNode } from "@stackits/shared-types";
 import type { Document, Node, NodeId, SceneNode, Vec2 } from "@stackits/shared-types";
 import type {
   HitResult,
@@ -118,8 +119,9 @@ export class HeadlessBackend implements RendererBackend {
       const drawable = isNodeDrawable(node, options, parentOpacity > 0);
       if (!drawable) continue;
       const resolvedOpacity = parentOpacity * node.opacity;
-      out.push({ kind: node.kind, nodeId: node.id, resolvedOpacity });
-      if (node.kind === "group") {
+      // The `<svg>` root establishes viewport space but draws no shape of its own (ADR 0012).
+      if (node.kind !== "svg") out.push({ kind: node.kind, nodeId: node.id, resolvedOpacity });
+      if (isContainerNode(node)) {
         this.walk(node.childIds, nodes, options, resolvedOpacity, out);
       }
     }

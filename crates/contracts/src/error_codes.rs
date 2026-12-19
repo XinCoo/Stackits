@@ -21,6 +21,12 @@ pub const PARSE_NOT_SVG: &str = "PARSE_NOT_SVG";
 pub const PARSE_USE_CYCLE: &str = "PARSE_USE_CYCLE";
 /// The parsed node count exceeds `ParseOptions::max_nodes`.
 pub const PARSE_TOO_LARGE: &str = "PARSE_TOO_LARGE";
+/// A `FlatAst` contains two nodes with the same id.
+pub const PARSE_DUPLICATE_ID: &str = "PARSE_DUPLICATE_ID";
+/// A `FlatAst` node points at a parent that does not exist, or a parent chain forms a cycle.
+pub const PARSE_INVALID_PARENT: &str = "PARSE_INVALID_PARENT";
+/// A `FlatAst` node is missing a field the document model requires (e.g. a path's `d`).
+pub const PARSE_MISSING_FIELD: &str = "PARSE_MISSING_FIELD";
 /// A stored document failed a structural integrity check.
 pub const PROJECT_INTEGRITY: &str = "PROJECT_INTEGRITY";
 /// A stored document declares a `schemaVersion` this build cannot read.

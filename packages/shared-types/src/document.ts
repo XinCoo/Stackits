@@ -114,9 +114,15 @@ export interface StrokeStyle {
   dashArray: readonly number[];
 }
 
-/** Every node kind currently representable in a document. */
+/**
+ * Every node kind currently representable in a document.
+ *
+ * `"svg"` is the imported root element (ADR 0012): it carries viewport geometry (`viewBox`,
+ * `width`, `height`, `preserveAspectRatio`) rather than acting as a plain `"group"`. It is a
+ * container, so `isContainerKind` treats it like `"group"` for traversal and recursion.
+ */
 export type NodeKind =
-  "group" | "path" | "rect" | "ellipse" | "line" | "text" | "image" | "component";
+  "svg" | "group" | "path" | "rect" | "ellipse" | "line" | "text" | "image" | "component";
 
 /**
  * The style facets of a node, grouped for the properties panel.
@@ -268,12 +274,33 @@ export interface GroupNode extends NodeBase {
   childIds: readonly NodeId[];
 }
 
+/**
+ * The imported `<svg>` root, kept as its own kind so its viewport attributes stay model facts.
+ *
+ * ADR 0012: reusing `"group"` for the root would force every viewport consumer to reverse-lookup an
+ * original kind — a shadow truth that breaks architecture rule 1. The root is layer-owned, so
+ * `parentId === null` like every other direct child of a layer (see {@link Layer.childIds}).
+ * Renderers consume `viewBox`/`width`/`height` to establish document space but draw no shape of
+ * their own; children are painted normally through `childIds`.
+ */
+export interface SvgNode extends NodeBase {
+  readonly kind: "svg";
+  /** Raw `viewBox` attribute (source case preserved, ADR 0006); absent when the SVG omitted it. */
+  viewBox?: string;
+  width: number;
+  height: number;
+  /** Raw `preserveAspectRatio` attribute; absent when the SVG omitted it. */
+  preserveAspectRatio?: string;
+  /** Child node ids in paint order, same contract as {@link GroupNode.childIds}. */
+  childIds: readonly NodeId[];
+}
+
 /** Node kinds that can be nested inside a group or a layer. */
 export type LeafNode =
   PathNode | RectNode | EllipseNode | LineNode | TextNode | ImageNode | ComponentNode;
 
-/** Any node. A group is a node whose children are nodes. */
-export type SceneNode = LeafNode | GroupNode;
+/** Any node. A group (or the svg root) is a node whose children are nodes. */
+export type SceneNode = LeafNode | GroupNode | SvgNode;
 
 /** Historical spelling kept as a type-level alias; identical to {@link SceneNode}. */
 export type Node = SceneNode;
@@ -330,6 +357,9 @@ export interface Layer {
    *
    * Layer membership is expressed here and nowhere else: a layer-owned node has
    * `parentId === null`, because a layer is a container, not a node.
+   * The imported `<svg>` root is such a node (ADR 0012): it is listed here with `parentId === null`
+   * and holds the SVG viewport attributes on a `SvgNode`, so it obeys the same invariant as every
+   * other layer-owned node.
    */
   childIds: readonly NodeId[];
 }
@@ -458,6 +488,25 @@ export function isNodeOfKind<K extends NodeKind>(
 }
 
 /**
+ * Whether a node kind is a container whose `childIds` must be walked recursively.
+ *
+ * Lives in `shared-types` so every consumer (`core` traversal and both renderers) shares one
+ * definition. Adding a container kind (e.g. `<defs>`, `<symbol>`) is a single-line extension here
+ * plus its `SceneNode` variant — ADR 0012 records this as the intended extension point.
+ */
+export function isContainerKind(kind: NodeKind): boolean {
+  return kind === "svg" || kind === "group";
+}
+
+/**
+ * Narrow a node to one whose `childIds` must be walked. Delegates to {@link isContainerKind} so
+ * the set of container kinds has a single definition for both the boolean and narrowing forms.
+ */
+export function isContainerNode(node: SceneNode): node is GroupNode | SvgNode {
+  return isContainerKind(node.kind);
+}
+
+/**
  * Read the style facets of a node as one value.
  *
  * Image and line nodes carry no `fill`, so the grouped view reports `"none"` for them rather than
@@ -499,6 +548,7 @@ export function applyNodeStyle(node: SceneNode, style: NodeStyle): SceneNode {
     }
     case "image":
     case "group":
+    case "svg":
     case "component": {
       return withCommon(node, style);
     }
@@ -532,6 +582,7 @@ function fillOf(node: SceneNode): Paint {
     case "line":
     case "image":
     case "group":
+    case "svg":
     case "component": {
       return "none";
     }

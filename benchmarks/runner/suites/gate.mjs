@@ -38,6 +38,10 @@ export const BUDGETS = Object.freeze({
     "fixture-20000.svg": Object.freeze({ "latencyMs.p95": 250 }),
     "fixture-200000.svg": Object.freeze({ "latencyMs.p95": 2500 }),
   }),
+  // AC2 proxy: Rust parse + TS model build for the real 50 MB / 200 000-node B5 fixture.
+  "parse-model": Object.freeze({
+    "B5-extreme-50mb.svg": Object.freeze({ "latencyMs.p95": 5000 }),
+  }),
   render: Object.freeze({
     "fixture-1000.svg": Object.freeze({ "latencyMs.p95": 10 }),
     "fixture-20000.svg": Object.freeze({ "latencyMs.p95": 120 }),
@@ -147,7 +151,10 @@ export function evaluateResult(result) {
  *   passed: number,
  * }>}
  */
-export async function runGate({ derivedDir, suites = ["parse", "render", "patch", "project"] }) {
+export async function runGate({
+  derivedDir,
+  suites = ["parse", "parse-model", "render", "patch", "project"],
+}) {
   /** @type {GateCheck[]} */
   const checks = [];
   /** @type {string[]} */

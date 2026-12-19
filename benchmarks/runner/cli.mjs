@@ -5,11 +5,12 @@
  * Usage:
  *   node benchmarks/runner/cli.mjs gen      # write fixtures into benchmarks/derived
  *   node benchmarks/runner/cli.mjs parse    # measure SVG parsing, record parse.json
+ *   node benchmarks/runner/cli.mjs parse-model # measure B5 parse + model build, record parse-model.json
  *   node benchmarks/runner/cli.mjs render   # measure draw-call emission, record render.json
  *   node benchmarks/runner/cli.mjs patch    # measure a single node edit, record patch.json
  *   node benchmarks/runner/cli.mjs project   # measure a .stackits save→load cycle, record project.json
  *   node benchmarks/runner/cli.mjs gate     # evaluate recorded results against budgets
- *   node benchmarks/runner/cli.mjs all      # gen -> parse -> render -> patch -> project -> gate
+ *   node benchmarks/runner/cli.mjs all      # gen -> parse -> parse-model -> render -> patch -> project -> gate
  *
  * Every subcommand exits non-zero on failure, so `pnpm bench:gate` is usable in CI as-is.
  *
@@ -29,6 +30,7 @@ import { DEFAULT_NODE_COUNTS, FILE_NAMES } from "./shared.mjs";
 import { runGate } from "./suites/gate.mjs";
 import { generateFixtures } from "./suites/gen.mjs";
 import { describeParseSuites } from "./suites/parse.mjs";
+import { describeParseModelSuites } from "./suites/parse-model.mjs";
 import { describePatchBaseline, describePatchSuites } from "./suites/patch.mjs";
 import { describeProjectSuites } from "./suites/project.mjs";
 import { describeRenderSuites } from "./suites/render.mjs";
@@ -157,6 +159,33 @@ async function commandMeasure(suiteName, flags) {
 }
 
 /**
+ * parse-model needs generated B5 + the native parser + built dist; missing artifacts skip cleanly.
+ *
+ * @param {{ nodeCounts: readonly number[], iterations: number | undefined }} flags
+ * @returns {Promise<void>}
+ */
+async function commandParseModel(flags) {
+  const descriptors = await describeParseModelSuites({ iterations: flags.iterations ?? 3 });
+  if (descriptors.length === 0) {
+    log("skip parse-model: B5 fixture, native parser or built dist is missing");
+    return;
+  }
+
+  /** @type {import("./harness.mjs").SuiteResult[]} */
+  const results = [];
+  for (const descriptor of descriptors) {
+    const result = await runSuite(descriptor);
+    results.push(result);
+    log(
+      `${result.name} ${result.fixture}: p50=${result.latencyMs.p50}ms p95=${result.latencyMs.p95}ms ` +
+        `throughput=${result.throughputPerSecond}/${result.unitLabel}/s`,
+    );
+  }
+  const target = await writeReport(DERIVED_DIR, "parse-model", results);
+  log(`recorded ${results.length} result(s) -> ${target}`);
+}
+
+/**
  * Evaluates recorded results and prints one line per check.
  *
  * @returns {Promise<number>} Process exit code.
@@ -206,6 +235,9 @@ export async function main(argv) {
     case "parse":
       await commandMeasure("parse", flags);
       return 0;
+    case "parse-model":
+      await commandParseModel(flags);
+      return 0;
     case "render":
       await commandMeasure("render", flags);
       return 0;
@@ -220,13 +252,14 @@ export async function main(argv) {
     case "all":
       await commandGen(flags.nodeCounts);
       await commandMeasure("parse", flags);
+      await commandParseModel(flags);
       await commandMeasure("render", flags);
       await commandMeasure("patch", flags);
       await commandMeasure("project", flags);
       return commandGate();
     case undefined:
       log(
-        "usage: node benchmarks/runner/cli.mjs <gen|parse|render|patch|project|gate|all> [--nodes=...] [--iterations=...]",
+        "usage: node benchmarks/runner/cli.mjs <gen|parse|parse-model|render|patch|project|gate|all> [--nodes=...] [--iterations=...]",
       );
       return 1;
     default:
