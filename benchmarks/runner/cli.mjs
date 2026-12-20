@@ -7,10 +7,11 @@
  *   node benchmarks/runner/cli.mjs parse    # measure SVG parsing, record parse.json
  *   node benchmarks/runner/cli.mjs parse-model # measure B5 parse + model build, record parse-model.json
  *   node benchmarks/runner/cli.mjs render   # measure draw-call emission, record render.json
+ *   node benchmarks/runner/cli.mjs render-live # real Chromium Canvas 2D, record render-bench.json
  *   node benchmarks/runner/cli.mjs patch    # measure a single node edit, record patch.json
  *   node benchmarks/runner/cli.mjs project   # measure a .stackits save→load cycle, record project.json
  *   node benchmarks/runner/cli.mjs gate     # evaluate recorded results against budgets
- *   node benchmarks/runner/cli.mjs all      # gen -> parse -> parse-model -> render -> patch -> project -> gate
+ *   node benchmarks/runner/cli.mjs all      # ... -> render-live -> gate
  *
  * Every subcommand exits non-zero on failure, so `pnpm bench:gate` is usable in CI as-is.
  *
@@ -247,19 +248,29 @@ export async function main(argv) {
     case "project":
       await commandMeasure("project", flags);
       return 0;
+    case "render-live": {
+      // Dynamic import keeps `pnpm bench:gate` runnable on a fresh clone before pnpm install;
+      // only this subcommand pulls in Vite/Playwright.
+      const { runRenderLive } = await import("./suites/render-live.mjs");
+      await runRenderLive({ derivedDir: DERIVED_DIR, log });
+      return 0;
+    }
     case "gate":
       return commandGate();
-    case "all":
+    case "all": {
       await commandGen(flags.nodeCounts);
       await commandMeasure("parse", flags);
       await commandParseModel(flags);
       await commandMeasure("render", flags);
       await commandMeasure("patch", flags);
       await commandMeasure("project", flags);
+      const { runRenderLive } = await import("./suites/render-live.mjs");
+      await runRenderLive({ derivedDir: DERIVED_DIR, log });
       return commandGate();
+    }
     case undefined:
       log(
-        "usage: node benchmarks/runner/cli.mjs <gen|parse|parse-model|render|patch|project|gate|all> [--nodes=...] [--iterations=...]",
+        "usage: node benchmarks/runner/cli.mjs <gen|parse|parse-model|render|patch|project|render-live|gate|all> [--nodes=...] [--iterations=...]",
       );
       return 1;
     default:

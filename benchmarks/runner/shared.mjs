@@ -20,6 +20,7 @@ export const FILE_NAMES = Object.freeze({
   "parse-model": "parse-model.json",
   render: "render.json",
   patch: "patch-bench.json",
+  "render-live": "render-bench.json",
   gate: "gate.json",
 });
 

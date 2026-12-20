@@ -19,6 +19,7 @@ import { readReport } from "../harness.mjs";
  * @typedef {{
  *   name: string, fixture: string, iterations: number, unitCount: number, unitLabel: string,
  *   latencyMs: LatencyStats, throughputPerSecond: number, recordedAt: string,
+ *   peakMemoryBytes?: number,
  * }} SuiteResult
  * @typedef {{ suite: string, fixture: string, metric: string, actual: number, budget: number, passed: boolean, note?: string }} GateCheck
  */
@@ -61,6 +62,14 @@ export const BUDGETS = Object.freeze({
     "fixture-1000.svg": Object.freeze({ "latencyMs.p95": 5000 }),
     "fixture-20000.svg": Object.freeze({ "latencyMs.p95": 5000 }),
     "fixture-200000.svg": Object.freeze({ "latencyMs.p95": 5000 }),
+  }),
+  // S0-7.2 real-Chromium render gate. Four distinct fixtures carry four distinct metrics so the
+  // gate's dot-path reader stays unchanged. 1 GiB is the story's AC4 ceiling (1 GiB, not 1 MB).
+  "render-live": Object.freeze({
+    "fixture-200000-first-frame": Object.freeze({ "latencyMs.p95": 1000 }),
+    "fixture-200000-steady-frame": Object.freeze({ "latencyMs.p95": 33 }),
+    "fixture-200000-patch": Object.freeze({ "latencyMs.p95": 5 }),
+    "fixture-200000-peak-memory": Object.freeze({ peakMemoryBytes: 1024 * 1024 * 1024 }),
   }),
 });
 
@@ -153,7 +162,7 @@ export function evaluateResult(result) {
  */
 export async function runGate({
   derivedDir,
-  suites = ["parse", "parse-model", "render", "patch", "project"],
+  suites = ["parse", "parse-model", "render", "patch", "project", "render-live"],
 }) {
   /** @type {GateCheck[]} */
   const checks = [];

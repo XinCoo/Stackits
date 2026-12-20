@@ -38,7 +38,11 @@ export default defineConfig({
   },
   test: {
     // Tests live beside each package but outside `src/`, so `tsc -b` never emits test code.
-    include: ["packages/*/test/**/*.test.ts", "apps/*/test/**/*.test.ts"],
+    include: [
+      "packages/*/test/**/*.test.ts",
+      "apps/*/test/**/*.test.ts",
+      "benchmarks/**/*.test.mjs",
+    ],
     environment: "node",
     clearMocks: true,
     restoreMocks: true,

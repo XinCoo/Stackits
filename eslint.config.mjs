@@ -131,5 +131,15 @@ export default tseslint.config(
     },
   },
 
+  // Playwright's `page.evaluate` callbacks run in the browser and legitimately reference
+  // `window`, while the surrounding runner file is Node. Scope browser globals to the one
+  // suite that contains such callbacks rather than widening the whole Node config.
+  {
+    files: ["benchmarks/runner/suites/render-live.mjs"],
+    languageOptions: {
+      globals: { ...globals.node, ...globals.browser },
+    },
+  },
+
   prettier,
 );

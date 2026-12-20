@@ -74,3 +74,6 @@ pnpm-debug.log*
 
 # Scratch files used to pass a multi-line commit message to `git commit -F`
 .git-msg*.txt
+
+# S0-7.2 rendered benchmark page build output
+benchmarks/derived/render-page-dist/
