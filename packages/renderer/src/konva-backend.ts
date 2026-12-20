@@ -89,6 +89,8 @@ export interface KonvaShapeAttributes {
 export interface StageLike {
   add(layer: LayerLike): void;
   destroy(): void;
+  position(value: { readonly x: number; readonly y: number }): void;
+  scale(value: { readonly x: number; readonly y: number }): void;
   getIntersection(point: { readonly x: number; readonly y: number }): ShapeLike | null;
   toDataURL(config: Record<string, unknown>): string;
 }
@@ -100,6 +102,8 @@ export interface LayerLike {
   destroy(): void;
   position(value: { readonly x: number; readonly y: number }): void;
   scale(value: { readonly x: number; readonly y: number }): void;
+  /** Konva's coalesced repaint: redraw the existing shapes once on the next animation frame. */
+  batchDraw(): void;
 }
 
 /** The shape surface this backend uses. */
@@ -439,6 +443,23 @@ export class KonvaBackend implements RendererBackend {
     this.syncDocument(doc, viewport, options);
   }
 
+  /**
+   * Viewport-only update: one flat transform on the Stage, no document walk and no shape rebuild.
+   * The façade calls this from `setViewport`, so pan/zoom never touches the 200k-node model.
+   */
+  public applyViewport(viewport: Viewport): void {
+    this.assertMounted();
+    this.applyViewportTransform(viewport);
+    this.lastViewport = viewport;
+    this.layer?.batchDraw();
+  }
+
+  /** Paint the already-built scene; the fast path for `redraw` during pan/zoom. */
+  public requestDraw(): void {
+    this.assertMounted();
+    this.layer?.batchDraw();
+  }
+
   public patch(doc: DocumentModel, patches: readonly NodePatch[]): void {
     this.assertMounted();
     let needsFullSync = false;
@@ -569,11 +590,9 @@ export class KonvaBackend implements RendererBackend {
     const layer = this.layer;
     if (layer === null) throw new RendererNotMountedError();
 
-    layer.position({
-      x: -viewport.origin.x * viewport.zoom,
-      y: -viewport.origin.y * viewport.zoom,
-    });
-    layer.scale({ x: viewport.zoom, y: viewport.zoom });
+    // The viewport lives on the Stage, not on the layer: pan/zoom is one GPU transform and the
+    // document-coordinate shapes stay untouched (ADR 0011 + rule 8).
+    this.applyViewportTransform(viewport);
     layer.destroyChildren();
     this.shapes.clear();
     this.shapeToNode.clear();
@@ -691,6 +710,16 @@ export class KonvaBackend implements RendererBackend {
       if (index < candidates.length) this.frameScheduler(pump);
     };
     pump();
+  }
+
+  private applyViewportTransform(viewport: Viewport): void {
+    const stage = this.stage;
+    if (stage === null) throw new RendererNotMountedError();
+    stage.position({
+      x: -viewport.origin.x * viewport.zoom,
+      y: -viewport.origin.y * viewport.zoom,
+    });
+    stage.scale({ x: viewport.zoom, y: viewport.zoom });
   }
 
   private assertMounted(): void {

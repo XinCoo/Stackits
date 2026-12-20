@@ -150,6 +150,21 @@ export interface RendererBackend {
    * full {@link render} instead. The façade detects the absence and degrades.
    */
   patch?(doc: DocumentModel, patches: readonly NodePatch[]): void;
+  /**
+   * Move the viewport without touching the document or the shape tree.
+   *
+   * Optional: a scene-graph backend can apply one flat container transform (stage scale/x/y), which
+   * lets pan/zoom stay a GPU-only operation. A backend with no such container omits it and the façade
+   * falls back to a full {@link render}. Never used to change document coordinates.
+   */
+  applyViewport?(viewport: Viewport): void;
+  /**
+   * Paint the already-built scene (a batched draw in a scene graph).
+   *
+   * Optional: must not traverse the document or create/destroy shapes when present. The façade calls
+   * this from {@link Renderer.redraw} and only falls back to a full render when it is absent.
+   */
+  requestDraw?(): void;
   /** Convert a screen point (CSS pixels, host-relative) to document coordinates. */
   screenToDocument(point: Point, viewport: Viewport): Point;
   /** Convert document coordinates to screen points. */

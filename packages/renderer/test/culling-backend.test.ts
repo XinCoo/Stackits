@@ -143,6 +143,9 @@ class FakeLayer implements LayerLike {
   public scale(): void {
     /* no-op */
   }
+  public batchDraw(): void {
+    /* no-op */
+  }
 }
 
 class FakeStage implements StageLike {
@@ -150,6 +153,12 @@ class FakeStage implements StageLike {
     /* no-op */
   }
   public destroy(): void {
+    /* no-op */
+  }
+  public position(): void {
+    /* no-op */
+  }
+  public scale(): void {
     /* no-op */
   }
   public getIntersection(): FakeShape | null {

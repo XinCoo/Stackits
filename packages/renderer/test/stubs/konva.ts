@@ -83,6 +83,10 @@ class StubLayer extends StubNode {
   public scale(value: { readonly x: number; readonly y: number }): void {
     this.setAttrs({ scale: value });
   }
+
+  public batchDraw(): void {
+    /* no canvas in the stub; the stable surface is what matters here */
+  }
 }
 
 class StubStage extends StubNode {
@@ -117,6 +121,14 @@ class StubStage extends StubNode {
 
   public getIntersection(): null {
     return null;
+  }
+
+  public position(value: { readonly x: number; readonly y: number }): void {
+    this.setAttrs({ position: value });
+  }
+
+  public scale(value: { readonly x: number; readonly y: number }): void {
+    this.setAttrs({ scale: value });
   }
 
   public toDataURL(): string {

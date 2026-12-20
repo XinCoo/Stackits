@@ -69,6 +69,9 @@ export class DefaultRenderer implements Renderer {
   public setViewport(viewport: Viewport): void {
     assertValidViewport(viewport);
     this.viewport = viewport;
+    // Pan/zoom is a container transform in backends that have one; no document walk, no shape churn.
+    // An unmounted renderer only records the viewport — mount()/render() will apply it.
+    if (this.mounted) this.backend.applyViewport?.(viewport);
   }
 
   public getViewport(): Viewport {
@@ -77,6 +80,12 @@ export class DefaultRenderer implements Renderer {
 
   public redraw(): void {
     if (this.lastDocument === null) return;
+    // requestDraw paints the existing scene (e.g. Konva layer.batchDraw). Backends without a
+    // scene graph fall back to a full pass, preserving the pre-optimisation contract.
+    if (this.backend.requestDraw !== undefined) {
+      this.backend.requestDraw();
+      return;
+    }
     this.render(this.lastDocument, this.viewport, this.lastOptions);
   }
 

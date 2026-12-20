@@ -329,6 +329,7 @@ class FakeLayer implements LayerLike {
   public readonly positionCalls: { readonly x: number; readonly y: number }[] = [];
   public readonly scaleCalls: { readonly x: number; readonly y: number }[] = [];
   public destroyChildrenCalls = 0;
+  public batchDrawCalls = 0;
   public destroyed = false;
 
   public add(shape: ShapeLike): void {
@@ -351,6 +352,10 @@ class FakeLayer implements LayerLike {
   public scale(value: { readonly x: number; readonly y: number }): void {
     this.scaleCalls.push({ ...value });
   }
+
+  public batchDraw(): void {
+    this.batchDrawCalls += 1;
+  }
 }
 
 class FakeStage implements StageLike {
@@ -359,6 +364,8 @@ class FakeStage implements StageLike {
   public readonly dataUrlCalls: Record<string, unknown>[] = [];
   public size: { readonly width: number; readonly height: number } | null = null;
   public destroyed = false;
+  public readonly positionCalls: { readonly x: number; readonly y: number }[] = [];
+  public readonly scaleCalls: { readonly x: number; readonly y: number }[] = [];
 
   public constructor(
     private readonly intersection: ShapeLike | null,
@@ -371,6 +378,14 @@ class FakeStage implements StageLike {
 
   public destroy(): void {
     this.destroyed = true;
+  }
+
+  public position(value: { readonly x: number; readonly y: number }): void {
+    this.positionCalls.push({ ...value });
+  }
+
+  public scale(value: { readonly x: number; readonly y: number }): void {
+    this.scaleCalls.push({ ...value });
   }
 
   public getIntersection(point: { readonly x: number; readonly y: number }): ShapeLike | null {
@@ -554,7 +569,7 @@ describe("KonvaBackend document sync (AC3, rule 3)", () => {
     expect(fake.created[0]?.attrs.x).not.toBe(1015);
   });
 
-  it("applies the viewport as one flat layer transform", () => {
+  it("applies the viewport as one flat Stage transform", () => {
     const fake = fakeDeps();
     const backend = KonvaBackend.withDependencies(fake.deps);
     backend.mount("host");
@@ -564,8 +579,43 @@ describe("KonvaBackend document sync (AC3, rule 3)", () => {
       origin: { x: 10, y: 20 },
     });
 
-    expect(fake.layer.positionCalls).toEqual([{ x: -20, y: -40 }]);
-    expect(fake.layer.scaleCalls).toEqual([{ x: 2, y: 2 }]);
+    expect(fake.stage.positionCalls).toEqual([{ x: -20, y: -40 }]);
+    expect(fake.stage.scaleCalls).toEqual([{ x: 2, y: 2 }]);
+    expect(fake.layer.positionCalls).toEqual([]);
+  });
+
+  it("applyViewport moves the Stage and batches a draw without rebuilding shapes", () => {
+    const fake = fakeDeps();
+    const backend = KonvaBackend.withDependencies(fake.deps);
+    backend.mount("host");
+    backend.render(document([layer([rect()])]), viewport);
+    const createdBefore = fake.created.length;
+    const destroyedBefore = fake.layer.destroyChildrenCalls;
+
+    backend.applyViewport({ ...viewport, zoom: 3, origin: { x: 7, y: 9 } });
+
+    expect(fake.stage.positionCalls.at(-1)).toEqual({ x: -21, y: -27 });
+    expect(fake.stage.scaleCalls.at(-1)).toEqual({ x: 3, y: 3 });
+    expect(fake.created.length).toBe(createdBefore);
+    expect(fake.layer.destroyChildrenCalls).toBe(destroyedBefore);
+    expect(fake.layer.batchDrawCalls).toBeGreaterThan(0);
+  });
+
+  it("requestDraw only batches the existing scene", () => {
+    const fake = fakeDeps();
+    const backend = KonvaBackend.withDependencies(fake.deps);
+    backend.mount("host");
+    backend.render(document([layer([rect()])]), viewport);
+    const createdBefore = fake.created.length;
+    const destroyedBefore = fake.layer.destroyChildrenCalls;
+    const drawsBefore = fake.layer.batchDrawCalls;
+
+    backend.requestDraw();
+
+    expect(fake.layer.batchDrawCalls).toBe(drawsBefore + 1);
+    expect(fake.created.length).toBe(createdBefore);
+    expect(fake.layer.destroyChildrenCalls).toBe(destroyedBefore);
+    expect(fake.stage.positionCalls).toHaveLength(1);
   });
 });
 

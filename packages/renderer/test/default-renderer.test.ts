@@ -8,6 +8,7 @@ import {
 } from "@stackits/renderer";
 import { HeadlessBackend } from "@stackits/renderer";
 import type { Document, NodeId, RectNode } from "@stackits/shared-types";
+import type { RendererBackend } from "@stackits/renderer";
 import { DOCUMENT_SCHEMA_VERSION, IDENTITY } from "@stackits/shared-types";
 
 function rect(id: string): RectNode {
@@ -141,6 +142,27 @@ describe("DefaultRenderer", () => {
     renderer.redraw();
 
     expect(backend.recordedCalls()).toHaveLength(1);
+  });
+
+  it("uses the backend's incremental viewport and draw path when available", () => {
+    const backend = new HeadlessBackend() as HeadlessBackend & RendererBackend;
+    const seen: string[] = [];
+    backend.applyViewport = (viewport) => {
+      seen.push(`viewport:${String(viewport.zoom)}`);
+    };
+    backend.requestDraw = () => {
+      seen.push("draw");
+    };
+    const renderer = createRendererForBackend(backend);
+    renderer.mount("host");
+    renderer.render(document());
+    const rendersBefore = backend.recordedCalls().length;
+
+    renderer.setViewport({ ...createViewport(10, 10), zoom: 2 });
+    renderer.redraw();
+
+    expect(seen).toEqual(["viewport:2", "draw"]);
+    expect(backend.recordedCalls()).toHaveLength(rendersBefore);
   });
 
   it("forgets the last document on unmount", () => {

@@ -29,6 +29,8 @@ const VIEW_HEIGHT = 800;
 const SPREAD_X = 3000;
 const SPREAD_Y = 2000;
 const SEED = 0x5f3a1c;
+/** Frames needed for the 5000/1000 chunked shape creation to drain before steady-state sampling. */
+const SCENE_SETTLE_FRAMES = 8;
 
 /** Mirrors `benchmarks/runner/suites/gen.mjs`: deterministic, zero-dependency Mulberry32. */
 function mulberry32(seed: number): () => number {
@@ -206,6 +208,7 @@ window.__bench = {
     return performance.now() - started;
   },
   async steadyFrames(count: number): Promise<number[]> {
+    for (let i = 0; i < SCENE_SETTLE_FRAMES; i += 1) await nextFrame();
     const frames: number[] = [];
     for (let i = 0; i < count; i += 1) {
       const started = performance.now();
