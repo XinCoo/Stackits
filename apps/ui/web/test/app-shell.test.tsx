@@ -202,7 +202,7 @@ describe("AppShell theme (AC2)", () => {
     await waitFor(() => {
       expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("light");
     });
-    expect(screen.getByText(/storage degraded/i)).toBeDefined();
+    expect(screen.getByText(/存储降级/)).toBeDefined();
   });
 });
 
@@ -296,7 +296,7 @@ describe("store wiring", () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText(/units$/)).toBeDefined();
+      expect(screen.getByText(/单位$/)).toBeDefined();
     });
   });
 

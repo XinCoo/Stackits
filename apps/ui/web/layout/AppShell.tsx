@@ -269,7 +269,7 @@ export function AppShell(props: AppShellProps): ReactElement {
             disabled={runtime === null || ioState.phase === "parsing"}
             title="Open SVG or .stackits"
           >
-            Open
+            打开
           </button>
         </span>
 
@@ -282,7 +282,7 @@ export function AppShell(props: AppShellProps): ReactElement {
             disabled={!canUndo}
             title="Undo"
           >
-            Undo
+            撤销
           </button>
           <button
             type="button"
@@ -292,7 +292,7 @@ export function AppShell(props: AppShellProps): ReactElement {
             disabled={!canRedo}
             title="Redo"
           >
-            Redo
+            重做
           </button>
         </span>
 
@@ -318,7 +318,7 @@ export function AppShell(props: AppShellProps): ReactElement {
           onClick={() => app.getState().cycleTheme()}
           title={`${theme} theme (preference: ${themePreference}); click for ${nextThemeLabel(themePreference)}`}
         >
-          {theme === "dark" ? "Dark" : "Light"} ({themePreference})
+          {theme === "dark" ? "深色" : "浅色"} ({themePreference})
         </button>
 
         {props.toolbarExtra}
@@ -330,8 +330,8 @@ export function AppShell(props: AppShellProps): ReactElement {
         style={{ gridTemplateColumns: paneTemplate(layout) }}
       >
         <aside className="pane pane--left" style={{ width: layout.left }} aria-label="Layers">
-          <h2 className="pane__title">Layers</h2>
-          <p className="pane__hint">Layer tree lands in S0-3.2.</p>
+          <h2 className="pane__title">图层</h2>
+          <p className="pane__hint">图层树将在 S0-3.2 中实现。</p>
         </aside>
 
         <Splitter
@@ -353,8 +353,8 @@ export function AppShell(props: AppShellProps): ReactElement {
           >
             <p className="pane__hint">
               {docState === null
-                ? "No document open"
-                : `${docState.canvas.width} x ${docState.canvas.height} units`}
+                ? "未打开文档"
+                : `${docState.canvas.width} × ${docState.canvas.height} 单位`}
             </p>
           </div>
         </div>
@@ -366,16 +366,16 @@ export function AppShell(props: AppShellProps): ReactElement {
         />
 
         <aside className="pane pane--right" style={{ width: layout.right }} aria-label="Properties">
-          <h2 className="pane__title">Properties</h2>
-          <p className="pane__hint">Property editor lands in S0-3.2.</p>
+          <h2 className="pane__title">属性</h2>
+          <p className="pane__hint">属性编辑器将在 S0-3.2 中实现。</p>
           {props.rightPanelExtra}
         </aside>
       </section>
 
       <footer className="shell__status">
-        <span>Zoom {Math.round(scale * 100)}%</span>
+        <span>缩放 {Math.round(scale * 100)}%</span>
         <span className="shell__sep">|</span>
-        <span>{canvasSize.width === 0 ? "canvas unmeasured" : "canvas ready"}</span>
+        <span>{canvasSize.width === 0 ? "画布未测量" : "画布就绪"}</span>
         {ioState.phase !== "idle" ? (
           <>
             <span className="shell__sep">|</span>
@@ -394,23 +394,23 @@ export function AppShell(props: AppShellProps): ReactElement {
         )}
         {ioState.security === null ? null : (
           <span className="shell__security" title={ioState.security.warnings.join("\n")}>
-            security: {ioState.security.stripped.length} stripped
+            安全：已剥离 {ioState.security.stripped.length} 项
           </span>
         )}
         {ioState.warnings.length === 0 ? null : (
           <span className="shell__warning" title={ioState.warnings.join("\n")}>
-            {ioState.warnings.length} warnings
+            {ioState.warnings.length} 条警告
           </span>
         )}
         <span className="shell__sep">|</span>
-        <span className="shell__path">{currentFilePath ?? "untitled"}</span>
+        <span className="shell__path">{currentFilePath ?? "未命名"}</span>
         <span className="shell__sep">|</span>
-        <span>{host ? "desktop" : "browser"}</span>
+        <span>{host ? "桌面" : "浏览器"}</span>
         {storageDegraded ? (
           <>
             <span className="shell__sep">|</span>
             <span className="shell__warning" title="Preferences could not be read; defaults in use">
-              storage degraded
+              存储降级
             </span>
           </>
         ) : null}

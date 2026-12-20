@@ -119,7 +119,7 @@ export function DebugPanel(): ReactElement {
   return (
     <section className="debug" aria-label="IPC debug panel">
       <header className="debug__bar">
-        <h2 className="debug__title">IPC debug</h2>
+        <h2 className="debug__title">IPC 调试</h2>
         <button type="button" disabled={busy} onClick={() => void run("ping", ping)}>
           ping
         </button>
@@ -167,11 +167,11 @@ export function DebugPanel(): ReactElement {
       </header>
 
       {outcome === null ? (
-        <p className="debug__muted">No call yet. Press a button to exercise the IPC substrate.</p>
+        <p className="debug__muted">尚未调用。点击按钮以测试 IPC 基础通道。</p>
       ) : outcome.ok ? (
         <div className="debug__result">
           <p className="debug__line">
-            <strong>{outcome.label}</strong> succeeded
+            <strong>{outcome.label}</strong> 成功
           </p>
           <pre className="debug__value">{outcome.value}</pre>
         </div>
@@ -179,7 +179,7 @@ export function DebugPanel(): ReactElement {
         <div className="debug__result debug__result--error">
           {/* The code leads: it is what callers branch on and what the ACs name. */}
           <p className="debug__line">
-            <strong>{outcome.label}</strong> failed with <code>{outcome.code}</code>
+            <strong>{outcome.label}</strong> 失败，错误码 <code>{outcome.code}</code>
           </p>
           <p className="debug__message">{outcome.message}</p>
           {outcome.detail === null ? null : <pre className="debug__value">{outcome.detail}</pre>}

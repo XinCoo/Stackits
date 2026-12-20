@@ -18,7 +18,7 @@ import type { DocumentModel } from "@stackits/shared-types";
  * A constant rather than a magic literal because the web test asserts on it, and an assertion that
  * hard-codes the string it also renders can pass while both are wrong.
  */
-export const UNTITLED_LABEL = "Untitled";
+export const UNTITLED_LABEL = "未命名";
 
 /**
  * Text for the top bar's file slot.

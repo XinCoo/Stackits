@@ -110,8 +110,8 @@ describe("open flow in the shell", () => {
           ["node 3 skipped"],
         ),
     );
-    expect(screen.getByText(/security: 1 stripped/)).toBeTruthy();
-    expect(screen.getByText("1 warnings")).toBeTruthy();
+    expect(screen.getByText(/已剥离 1 项/)).toBeTruthy();
+    expect(screen.getByText("1 条警告")).toBeTruthy();
   });
 });
 

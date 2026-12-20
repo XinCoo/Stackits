@@ -32,6 +32,15 @@
   --danger: #b3261e;
   --splitter: #e6e9ee;
   --splitter-active: #9fb4cd;
+
+  /* S0-UI-2: iOS 26 Liquid Glass tokens. Declared in both themes (style-tokens.test.ts parity). */
+  --glass-bg: rgba(255, 255, 255, 0.65);
+  --glass-border: rgba(255, 255, 255, 0.4);
+  --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.08);
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --tween: 0.3s;
 }
 
 [data-theme="dark"] {
@@ -47,6 +56,14 @@
   --danger: #ff8a80;
   --splitter: #262e37;
   --splitter-active: #4d6a8c;
+
+  --glass-bg: rgba(28, 34, 41, 0.65);
+  --glass-border: rgba(255, 255, 255, 0.1);
+  --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --tween: 0.3s;
 }
 
 * {
@@ -64,10 +81,7 @@ body {
   background: var(--bg);
   color: var(--ink);
   font-family:
-    system-ui,
-    -apple-system,
-    "Segoe UI",
-    sans-serif;
+    -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   font-size: 13px;
   /* The shell is the only scroll container in the app; the window itself never scrolls. */
   overflow: hidden;
@@ -88,9 +102,13 @@ body {
   align-items: center;
   gap: 8px;
   flex: 0 0 auto;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--line);
-  background: var(--panel);
+  padding: 8px 14px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-xl);
+  background: var(--glass-bg);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  box-shadow: var(--glass-shadow);
 }
 
 .shell__title {
@@ -129,14 +147,21 @@ button {
   color: inherit;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 4px;
-  padding: 3px 9px;
+  border-radius: var(--radius-lg);
+  padding: 4px 10px;
   cursor: pointer;
+  transition: all var(--tween) var(--ease-spring);
 }
 
 button:hover:not(:disabled) {
   border-color: var(--accent);
   color: var(--accent);
+  transform: translateY(-1px);
+  box-shadow: var(--glass-shadow);
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.96);
 }
 
 button:disabled {
@@ -164,7 +189,13 @@ button:disabled {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--panel);
+  background: var(--glass-bg);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--glass-shadow);
+  transition: all var(--tween) var(--ease-spring);
 }
 
 .pane--left {
@@ -177,7 +208,11 @@ button:disabled {
 }
 
 .pane--canvas {
-  background: var(--bg);
+  /* Canvas pane stays opaque white: glass behind the drawing surface would obscure content. */
+  background: var(--panel);
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
   padding: 12px;
 }
 
@@ -204,7 +239,7 @@ button:disabled {
   place-items: center;
   min-height: 0;
   border: 1px dashed var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-lg);
   background: var(--panel);
 }
 
@@ -218,6 +253,7 @@ button:disabled {
      column, which would show as a visible gap. */
   touch-action: none;
   user-select: none;
+  transition: background var(--tween) var(--ease-spring);
 }
 
 .splitter::after {
@@ -247,8 +283,11 @@ button:disabled {
   gap: 6px;
   flex: 0 0 auto;
   padding: 4px 12px;
-  border-top: 1px solid var(--line);
-  background: var(--panel);
+  border-top: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  box-shadow: var(--glass-shadow);
   color: var(--muted);
   font-size: 11px;
 }
@@ -285,8 +324,12 @@ button:disabled {
 /* ---- IPC debug strip (S0-2.2, living in the right pane) ---------------------------------- */
 
 .debug {
-  border-top: 1px solid var(--line);
-  background: var(--panel-alt);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  background: var(--glass-bg);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  box-shadow: var(--glass-shadow);
   padding: 8px 12px;
   margin-top: 12px;
 }

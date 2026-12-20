@@ -78,7 +78,7 @@ export function App({ backendFactory = defaultBackendFactory }: AppProps = {}): 
     const session = bootEditor({
       hostId: "stackits-canvas",
       backend: backendFactory(),
-      documentName: "Untitled",
+      documentName: "未命名",
       pagePreset: "single-column",
     });
     stores.open(session.document, null);
