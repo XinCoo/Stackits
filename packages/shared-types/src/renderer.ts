@@ -24,9 +24,16 @@ export type { Point, Vec2 } from "./matrix.js";
  * of the screen. Conflating them is what makes exported images come out at the wrong resolution.
  */
 export interface Viewport {
-  /** Visible width in document units. */
+  /**
+   * Visible width in CSS pixels (screen space), NOT document units.
+   * Divide by `zoom` to obtain the visible document span: `width / zoom`.
+   * This is the contract culling uses to derive the visible document rectangle.
+   */
   readonly width: number;
-  /** Visible height in document units. */
+  /**
+   * Visible height in CSS pixels (screen space), NOT document units.
+   * Divide by `zoom` to obtain the visible document span: `height / zoom`.
+   */
   readonly height: number;
   /** Document → screen scale; `1` means 100%. */
   readonly zoom: number;

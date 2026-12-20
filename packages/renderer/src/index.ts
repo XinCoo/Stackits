@@ -15,6 +15,7 @@
 export * from "./renderer.js";
 export * from "./errors.js";
 export * from "./viewport.js";
+export * from "./culling.js";
 export * from "./headless-backend.js";
 export * from "./default-renderer.js";
 export * from "./mock-renderer.js";

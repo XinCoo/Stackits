@@ -38,11 +38,25 @@ import type {
   RenderOptions,
   Viewport,
 } from "./renderer.js";
-import { RendererCapabilityError, RendererNotMountedError } from "./renderer.js";
+import {
+  composeWorldTransform,
+  RendererCapabilityError,
+  RendererNotMountedError,
+} from "./renderer.js";
 import { isNodeDrawable } from "./renderer.js";
 import { RendererAlreadyMountedError, RendererHostNotFoundError } from "./errors.js";
 import { documentToScreenPoint, screenToDocumentPoint } from "./viewport.js";
-
+import {
+  MAX_VISIBLE_SHAPES,
+  SHAPES_PER_FRAME,
+  intersects,
+  nearestFirst,
+  nodeWorldBounds,
+  viewportCentre,
+  visibleDocRect,
+  type Bounds,
+  type CullCandidate,
+} from "./culling.js";
 /** Minimal structural view of the mount host; no DOM type enters a public signature. */
 export interface KonvaHost {
   readonly clientWidth?: number;
@@ -159,12 +173,48 @@ function konvaConfig(attrs: KonvaShapeAttributes): Record<string, unknown> {
   return config;
 }
 
+/**
+ * Frame scheduler used when more than {@link MAX_VISIBLE_SHAPES} candidates survive culling.
+ * Injectable so tests can drain frames deterministically (S0-UI-3 decision 2).
+ */
+export type FrameScheduler = (task: () => void) => void;
+
+/** Production scheduler: `requestAnimationFrame` when available, a macrotask otherwise. */
+function defaultFrameScheduler(task: () => void): void {
+  const host = globalThis as unknown as {
+    requestAnimationFrame?: (callback: () => void) => number;
+    setTimeout?: (callback: () => void, delay: number) => unknown;
+  };
+  if (host.requestAnimationFrame !== undefined) {
+    host.requestAnimationFrame(task);
+    return;
+  }
+  if (host.setTimeout !== undefined) {
+    host.setTimeout(task, 0);
+    return;
+  }
+  // No host scheduler (strict Node test env): drain synchronously, still bounded by the cap.
+  task();
+}
+
 /** Injectable edges of Konva. Production uses {@link DEFAULT_DEPS}; tests inject fakes. */
+/** A drawable leaf plus everything needed to flatten it onto the Konva layer. */
+interface SceneCandidate extends CullCandidate<SceneNode> {
+  readonly layerId: string;
+  readonly world: Matrix;
+  readonly opacity: number;
+}
+
+/** Small document-unit expansion so a node on the viewport edge does not pop while panning. */
+const CULL_MARGIN = 16;
+
 export interface KonvaBackendDependencies {
   readonly resolveHost: (hostElementId: string) => KonvaHost | null;
   readonly createStage: (host: KonvaHost, width: number, height: number) => StageLike;
   readonly createLayer: () => LayerLike;
   readonly createShape: (node: SceneNode, attrs: KonvaShapeAttributes) => ShapeLike;
+  /** Optional; defaults to `requestAnimationFrame`. Only used above 5000 visible candidates. */
+  readonly frameScheduler?: FrameScheduler;
 }
 
 /** The one place that knows which Konva shape class represents each document node kind. */
@@ -226,6 +276,7 @@ export const DEFAULT_DEPS: KonvaBackendDependencies = {
         throw new RendererCapabilityError("drawing a container node as a shape");
     }
   },
+  frameScheduler: defaultFrameScheduler,
 };
 
 /** Read the style facets of a node without duplicating the node union in a second type. */
@@ -327,9 +378,13 @@ export class KonvaBackend implements RendererBackend {
   private readonly paintOrder: ShapeLike[] = [];
   private lastViewport: Viewport | null = null;
   private lastOptions: RenderOptions | undefined;
+  private readonly frameScheduler: FrameScheduler;
+  /** Invalidates pending chunked shape creation when a newer render starts. */
+  private cullGeneration = 0;
 
   private constructor(dependencies: KonvaBackendDependencies) {
     this.deps = dependencies;
+    this.frameScheduler = dependencies.frameScheduler ?? defaultFrameScheduler;
   }
 
   /** Production constructor: no arguments, so no library type can reach a caller's signature. */
@@ -361,6 +416,7 @@ export class KonvaBackend implements RendererBackend {
   }
 
   public unmount(): void {
+    this.cullGeneration += 1;
     this.assertMounted();
     const stage = this.stage;
     if (stage === null) throw new RendererNotMountedError();
@@ -524,25 +580,47 @@ export class KonvaBackend implements RendererBackend {
     this.nodeToLayer.clear();
     this.paintOrder.length = 0;
 
+    const generation = ++this.cullGeneration;
+    const candidates: SceneCandidate[] = [];
     const filter = options?.layerFilter ?? null;
+    const visibleRect = visibleDocRect(viewport, CULL_MARGIN);
     for (const documentLayer of doc.layers) {
       if (!documentLayer.visible) continue;
       if (filter !== null && !filter.includes(documentLayer.id)) continue;
-      this.walk(documentLayer.childIds, doc, documentLayer.id, documentLayer.transform, 1, options);
+      this.collectCandidates(
+        documentLayer.childIds,
+        doc,
+        documentLayer.id,
+        documentLayer.transform,
+        1,
+        options,
+        visibleRect,
+        candidates,
+      );
     }
+
+    const visible = candidates.filter((candidate) => intersects(candidate.bounds, visibleRect));
+    const exceeds = visible.length > MAX_VISIBLE_SHAPES;
+    const centre = viewportCentre(viewport);
+    const selected = exceeds
+      ? nearestFirst(visible, centre.x, centre.y, MAX_VISIBLE_SHAPES)
+      : visible;
+    // Ranking is for selection only; shapes must be added in paint order for z-order + hit tests.
+    const ordered = [...selected].sort((a, b) => a.order - b.order);
+    this.scheduleShapes(ordered, generation, exceeds);
   }
 
   /** Depth-first in paint order; groups only propagate visibility, never a nested transform. */
-  private walk(
+  private collectCandidates(
     childIds: readonly NodeId[],
     doc: DocumentModel,
     layerId: string,
     layerTransform: Matrix,
     parentOpacity: number,
     options: RenderOptions | undefined,
+    visibleRect: Bounds,
+    out: SceneCandidate[],
   ): void {
-    const layer = this.layer;
-    if (layer === null) throw new RendererNotMountedError();
     for (const id of childIds) {
       const node = doc.nodes[id];
       if (node === undefined) continue;
@@ -555,19 +633,64 @@ export class KonvaBackend implements RendererBackend {
         // matrix because their children already store resolved coordinates (rule 3).
         const childTransform =
           node.kind === "svg" ? multiply(layerTransform, node.transform) : layerTransform;
-        this.walk(node.childIds, doc, layerId, childTransform, opacity, options);
+        this.collectCandidates(
+          node.childIds,
+          doc,
+          layerId,
+          childTransform,
+          opacity,
+          options,
+          visibleRect,
+          out,
+        );
         continue;
       }
-      const shape = this.deps.createShape(
-        node,
-        flatAttributes(node, multiply(layerTransform, node.transform), opacity),
-      );
-      layer.add(shape);
-      this.shapes.set(node.id, shape);
-      this.shapeToNode.set(shape, node.id);
-      this.nodeToLayer.set(node.id, layerId);
-      this.paintOrder.push(shape);
+      // Rule 3 + AC: one composed world matrix feeds both culling and the flat shape attributes.
+      const world = composeWorldTransform([layerTransform, node.transform]);
+      const bounds = nodeWorldBounds(node, world);
+      if (!intersects(bounds, visibleRect)) continue;
+      out.push({ node, order: out.length, bounds, layerId, world, opacity });
     }
+  }
+
+  /** Add one selected candidate as a flat shape; the only place that mutates the scene maps. */
+  private addShape(candidate: SceneCandidate): void {
+    const layer = this.layer;
+    if (layer === null) throw new RendererNotMountedError();
+    const { node, world, opacity, layerId } = candidate;
+    const shape = this.deps.createShape(node, flatAttributes(node, world, opacity));
+    layer.add(shape);
+    this.shapes.set(node.id, shape);
+    this.shapeToNode.set(shape, node.id);
+    this.nodeToLayer.set(node.id, layerId);
+    this.paintOrder.push(shape);
+  }
+
+  /**
+   * Create shapes synchronously below the threshold; above it, drain in `SHAPES_PER_FRAME` chunks
+   * through the injectable scheduler so no single frame blocks the UI thread (rule 8, decision 2).
+   */
+  private scheduleShapes(
+    candidates: readonly SceneCandidate[],
+    generation: number,
+    exceeds: boolean,
+  ): void {
+    if (candidates.length === 0) return;
+    if (!exceeds) {
+      for (const candidate of candidates) this.addShape(candidate);
+      return;
+    }
+    let index = 0;
+    const pump = (): void => {
+      if (generation !== this.cullGeneration) return;
+      const end = Math.min(index + SHAPES_PER_FRAME, candidates.length);
+      for (; index < end; index += 1) {
+        const candidate = candidates[index];
+        if (candidate !== undefined) this.addShape(candidate);
+      }
+      if (index < candidates.length) this.frameScheduler(pump);
+    };
+    pump();
   }
 
   private assertMounted(): void {
