@@ -13,12 +13,13 @@
 import type { Renderer, Viewport } from "./renderer.js";
 import { DefaultRenderer, createRendererForBackend } from "./default-renderer.js";
 import { MockRenderer } from "./mock-renderer.js";
-import { UnknownRendererKindError } from "./errors.js";
+import { AsyncRendererKindError, UnknownRendererKindError } from "./errors.js";
 import { KonvaBackend } from "./konva-backend.js";
+import { PixiBackend } from "./pixi-backend.js";
 import { createViewport } from "./viewport.js";
 
-/** Every kind the factory recognises. Both are implemented since S0-5.2. */
-export const RENDERER_KINDS = ["konva", "mock"] as const;
+/** Every kind the factory recognises. `pixi` is the S1-1.1 spike and needs the async factory. */
+export const RENDERER_KINDS = ["konva", "mock", "pixi"] as const;
 
 /** A recognised renderer kind. */
 export type RendererKind = (typeof RENDERER_KINDS)[number];
@@ -48,7 +49,7 @@ export function isRendererKind(value: unknown): value is RendererKind {
 /**
  * Build a renderer by kind.
  *
- * @param kind - `"konva"` or `"mock"`.
+ * @param kind - `"konva"`, `"mock"`, or `"pixi"` (the last one throws; use the async factory).
  * @param options - Initial viewport, or width/height shorthand.
  * @returns A renderer façade; never `null`.
  * @throws UnknownRendererKindError - `kind` is not in {@link RENDERER_KINDS}.
@@ -66,9 +67,43 @@ export function createRenderer(
       // Decision A (ADR 0011): this is the only production call site that constructs the Konva
       // backend. The validated viewport is reused verbatim so a caller-supplied origin is kept.
       return new DefaultRenderer(KonvaBackend.create(), viewport);
+    case "pixi":
+      // PixiJS v8 initialises its WebGL context asynchronously; the synchronous factory cannot
+      // return a mounted-ready backend, so it fails loudly instead of returning a half-built one.
+      throw new AsyncRendererKindError("pixi");
     default: {
       throw new UnknownRendererKindError(String(kind), RENDERER_KINDS);
     }
+  }
+}
+
+/**
+ * Build a renderer by kind, awaiting any asynchronous backend initialisation.
+ *
+ * `konva` and `mock` are synchronous and delegate straight to {@link createRenderer}; `pixi`
+ * awaits `PixiBackend.create()` (S1-1.1 decision D1). The returned façade still speaks only in
+ * ids, matrices and `Uint8Array`, so callers never see a drawing-library type.
+ *
+ * @param kind - A recognised renderer kind.
+ * @param options - Initial viewport, or width/height shorthand.
+ * @returns A ready renderer façade.
+ * @throws UnknownRendererKindError - `kind` is not in {@link RENDERER_KINDS}.
+ */
+export async function createRendererAsync(
+  kind: RendererKind | (string & {}),
+  options: CreateRendererOptions = {},
+): Promise<Renderer> {
+  const viewport = options.viewport ?? createViewport(options.width ?? 800, options.height ?? 600);
+  switch (kind) {
+    case "pixi": {
+      const backend = await PixiBackend.create();
+      return new DefaultRenderer(backend, viewport);
+    }
+    case "mock":
+    case "konva":
+      return createRenderer(kind, options);
+    default:
+      throw new UnknownRendererKindError(String(kind), RENDERER_KINDS);
   }
 }
 

@@ -21,6 +21,7 @@ export const FILE_NAMES = Object.freeze({
   render: "render.json",
   patch: "patch-bench.json",
   "render-live": "render-bench.json",
+  "render-live-pixi": "render-bench-pixi.json",
   gate: "gate.json",
 });
 

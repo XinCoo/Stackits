@@ -8,6 +8,7 @@
  *   node benchmarks/runner/cli.mjs parse-model # measure B5 parse + model build, record parse-model.json
  *   node benchmarks/runner/cli.mjs render   # measure draw-call emission, record render.json
  *   node benchmarks/runner/cli.mjs render-live # real Chromium Canvas 2D, record render-bench.json
+ *   node benchmarks/runner/cli.mjs render-live:pixi # same page, PixiJS WebGL, separate report
  *   node benchmarks/runner/cli.mjs patch    # measure a single node edit, record patch.json
  *   node benchmarks/runner/cli.mjs project   # measure a .stackits save→load cycle, record project.json
  *   node benchmarks/runner/cli.mjs gate     # evaluate recorded results against budgets
@@ -255,6 +256,11 @@ export async function main(argv) {
       await runRenderLive({ derivedDir: DERIVED_DIR, log });
       return 0;
     }
+    case "render-live:pixi": {
+      const { runRenderLive } = await import("./suites/render-live.mjs");
+      await runRenderLive({ derivedDir: DERIVED_DIR, log, engine: "pixi" });
+      return 0;
+    }
     case "gate":
       return commandGate();
     case "all": {
@@ -270,7 +276,7 @@ export async function main(argv) {
     }
     case undefined:
       log(
-        "usage: node benchmarks/runner/cli.mjs <gen|parse|parse-model|render|patch|project|render-live|gate|all> [--nodes=...] [--iterations=...]",
+        "usage: node benchmarks/runner/cli.mjs <gen|parse|parse-model|render|patch|project|render-live|render-live:pixi|gate|all> [--nodes=...] [--iterations=...]",
       );
       return 1;
     default:

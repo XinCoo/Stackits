@@ -19,13 +19,19 @@ import type {
   SceneNode,
   StrokeStyle,
 } from "@stackits/shared-types";
-import { createRenderer } from "@stackits/renderer";
+import { createRendererAsync, isRendererKind } from "@stackits/renderer";
 import type { Renderer, Viewport } from "@stackits/renderer";
 
 const NODE_COUNT = 200000;
 const HOST_ID = "bench-host";
 const VIEW_WIDTH = 1200;
 const VIEW_HEIGHT = 800;
+/** Engine under test. Driven by the runner so every engine sees the same document and viewport. */
+const REQUESTED_ENGINE = new URLSearchParams(window.location.search).get("renderer") ?? "konva";
+if (!isRendererKind(REQUESTED_ENGINE)) {
+  throw new Error(`unknown renderer engine "${REQUESTED_ENGINE}"`);
+}
+const ENGINE = REQUESTED_ENGINE;
 const SPREAD_X = 3000;
 const SPREAD_Y = 2000;
 const SEED = 0x5f3a1c;
@@ -165,6 +171,8 @@ function buildDocument(count: number): DocumentModel {
 
 interface BenchApi {
   readonly ready: true;
+  readonly rendererKind: string;
+  readonly rendererType: string;
   readonly nodeCount: number;
   renderOnce(): Promise<number>;
   steadyFrames(count: number): Promise<number[]>;
@@ -193,11 +201,15 @@ const viewport: Viewport = {
   origin: { x: 0, y: 0 },
   devicePixelRatio: window.devicePixelRatio || 1,
 };
-const renderer: Renderer = createRenderer("konva", { viewport });
+const renderer: Renderer = await createRendererAsync(ENGINE, { viewport });
 renderer.mount(HOST_ID);
+const rendererType =
+  document.querySelector("#bench-host canvas")?.getAttribute("data-pixi-renderer-type") ?? "";
 
 window.__bench = {
   ready: true,
+  rendererKind: ENGINE,
+  rendererType,
   nodeCount: NODE_COUNT,
   async renderOnce(): Promise<number> {
     const started = performance.now();

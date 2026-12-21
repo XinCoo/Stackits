@@ -83,4 +83,21 @@ describe("gate over-budget interception", () => {
       await rm(derivedDir, { recursive: true, force: true });
     }
   });
+
+  it("applies the same budgets to the Pixi spike suite", async () => {
+    const derivedDir = await mkdtemp(join(tmpdir(), "stackits-pixi-gate-"));
+    try {
+      await writeReport(
+        derivedDir,
+        "render-live-pixi",
+        buildReport({ ...WITHIN_BUDGET, engine: "pixi" }),
+      );
+      const summary = await runGate({ derivedDir, suites: ["render-live-pixi"] });
+      expect(summary.failed).toBe(0);
+      expect(summary.passed).toBe(4);
+      expect(summary.checks[0]?.fixture).toBe("fixture-200000-pixi-first-frame");
+    } finally {
+      await rm(derivedDir, { recursive: true, force: true });
+    }
+  });
 });

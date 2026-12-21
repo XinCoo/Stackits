@@ -2,9 +2,11 @@
  * Live Chromium render benchmark (S0-7.2).
  *
  * Builds a dedicated Vite page that drives the REAL Konva backend through the public `Renderer`
- * facade, launches headless Chromium with Playwright, and records four metrics into
- * `render-bench.json`: first-frame latency, steady-frame latency, single-node patch latency, and
- * peak JS heap (CDP `Performance.getMetrics`, with `performance.memory` as a cross-check).
+ * facade (or the S1-1.1 PixiJS spike), launches headless Chromium with Playwright, and records four
+ * metrics into `render-bench.json` / `render-bench-pixi.json`: first-frame latency, steady-frame
+ * latency, single-node patch latency, and peak JS heap (CDP `Performance.getMetrics`, with
+ * `performance.memory` as a cross-check). Both engines use the same page, document, viewport,
+ * viewport culling and chunked incremental rendering — only the drawing library differs.
  *
  * The pure helpers (`percentile`, `buildReport`, `summarizeFrames`) are exported so the Node test
  * suite can validate the stats and the gate contract without launching a browser.
@@ -29,6 +31,8 @@ const DIST_DIR = join(REPO_ROOT, "benchmarks", "derived", "render-page-dist");
 
 /** Fixture identity shared by the page, the report, and the gate budgets. */
 export const FIXTURE_PREFIX = "fixture-200000";
+/** Engines the runner knows; both share the same measurement path. */
+export const RENDER_ENGINES = Object.freeze(["konva", "pixi"]);
 /** Number of steady frames sampled after the first paint. */
 export const FRAME_COUNT = 30;
 /** Number of independent first-frame samples. */
@@ -91,6 +95,7 @@ export function summarizeFrames(samples) {
  *   peakBytes?: number,
  *   nodeCount?: number,
  *   recordedAt?: string,
+ *   engine?: string,
  * }} measurements
  * @returns {import("../harness.mjs").SuiteResult[]}
  */
@@ -101,17 +106,20 @@ export function buildReport({
   peakBytes = 0,
   nodeCount = 200000,
   recordedAt = now(),
+  engine = "konva",
 } = {}) {
   const frameStats = summarizeFrames(frameMs);
+  const name = engine === "konva" ? "render-live" : `render-live-${engine}`;
+  const prefix = engine === "konva" ? FIXTURE_PREFIX : `${FIXTURE_PREFIX}-${engine}`;
   const base = {
-    name: "render-live",
+    name,
     unitCount: nodeCount,
     recordedAt,
   };
   return [
     {
       ...base,
-      fixture: `${FIXTURE_PREFIX}-first-frame`,
+      fixture: `${prefix}-first-frame`,
       iterations: firstFrameMs.length,
       unitLabel: "ms/first-frame",
       latencyMs: summarizeFrames(firstFrameMs),
@@ -119,7 +127,7 @@ export function buildReport({
     },
     {
       ...base,
-      fixture: `${FIXTURE_PREFIX}-steady-frame`,
+      fixture: `${prefix}-steady-frame`,
       iterations: frameMs.length,
       unitLabel: "ms/frame",
       latencyMs: frameStats,
@@ -127,7 +135,7 @@ export function buildReport({
     },
     {
       ...base,
-      fixture: `${FIXTURE_PREFIX}-patch`,
+      fixture: `${prefix}-patch`,
       iterations: patchMs.length,
       unitLabel: "ms/patch",
       latencyMs: summarizeFrames(patchMs),
@@ -135,7 +143,7 @@ export function buildReport({
     },
     {
       ...base,
-      fixture: `${FIXTURE_PREFIX}-peak-memory`,
+      fixture: `${prefix}-peak-memory`,
       iterations: 1,
       unitLabel: "bytes/peak-heap",
       latencyMs: { p50: 0, p95: 0, mean: 0, min: 0, max: 0 },
@@ -152,9 +160,10 @@ export function buildReport({
  * `pnpm install`, and only this suite pulls in `vite`/`playwright`.
  *
  * @param {(message: string) => void} log
+ * @param {string} engine
  * @returns {Promise<void>}
  */
-function buildPage(log) {
+function buildPage(log, engine) {
   return new Promise((buildResolve, buildReject) => {
     const child = spawn(
       "pnpm",
@@ -173,7 +182,7 @@ function buildPage(log) {
     child.on("error", buildReject);
     child.on("close", (code) => {
       if (code === 0) {
-        log("built real-Konva benchmark page");
+        log(`built real-${engine} benchmark page`);
         buildResolve();
         return;
       }
@@ -236,11 +245,14 @@ async function heapBytes(client) {
 /**
  * Run the whole live benchmark and write `render-bench.json`.
  *
- * @param {{ derivedDir: string, log?: (message: string) => void }} options
+ * @param {{ derivedDir: string, log?: (message: string) => void, engine?: string }} options
  * @returns {Promise<{ results: import("../harness.mjs").SuiteResult[], target: string, crossCheckBytes: number }>}
  */
-export async function runRenderLive({ derivedDir, log = () => {} }) {
-  await buildPage(log);
+export async function runRenderLive({ derivedDir, log = () => {}, engine = "konva" }) {
+  if (!RENDER_ENGINES.includes(engine)) {
+    throw new RangeError(`unknown render engine "${engine}"`);
+  }
+  await buildPage(log, engine);
 
   const server = serveDirectory(DIST_DIR);
   const address = await new Promise((listenResolve, listenReject) => {
@@ -252,7 +264,17 @@ export async function runRenderLive({ derivedDir, log = () => {} }) {
   try {
     browser = await chromium.launch({
       headless: true,
-      args: ["--enable-precise-memory-info"],
+      // SwiftShader is a software WebGL backend: it makes the Pixi run reproducible on CI machines
+      // without a GPU, and is the exact condition the S1-1.1 decision rule is written against.
+      args:
+        engine === "pixi"
+          ? [
+              "--enable-precise-memory-info",
+              "--use-gl=angle",
+              "--use-angle=swiftshader",
+              "--enable-unsafe-swiftshader",
+            ]
+          : ["--enable-precise-memory-info"],
     });
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     const client = await page.context().newCDPSession(page);
@@ -262,8 +284,19 @@ export async function runRenderLive({ derivedDir, log = () => {} }) {
     const pageErrors = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
-    await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: "load" });
+    await page.goto(`http://127.0.0.1:${address.port}/?renderer=${engine}`, { waitUntil: "load" });
     await page.waitForFunction(() => window.__bench?.ready === true, null, { timeout: 180000 });
+
+    const observed = await page.evaluate(() => ({
+      kind: window.__bench.rendererKind,
+      type: window.__bench.rendererType,
+    }));
+    if (observed.kind !== engine) {
+      throw new Error(
+        `renderer kind mismatch: requested ${engine}, page reported ${observed.kind}`,
+      );
+    }
+    log(`${engine} renderer type: ${observed.type || "n/a"}`);
 
     const nodeCount = /** @type {number} */ (await page.evaluate(() => window.__bench.nodeCount));
 
@@ -278,7 +311,7 @@ export async function runRenderLive({ derivedDir, log = () => {} }) {
       heapSamples.push(await heapBytes(client));
     }
     log(
-      `render-live first frame: p95=${percentile(firstFrameMs, 0.95)}ms ` +
+      `${engine} first frame: p95=${percentile(firstFrameMs, 0.95)}ms ` +
         `over ${FIRST_FRAME_ITERATIONS} sample(s)`,
     );
 
@@ -286,7 +319,7 @@ export async function runRenderLive({ derivedDir, log = () => {} }) {
       await page.evaluate((count) => window.__bench.steadyFrames(count), FRAME_COUNT)
     );
     log(
-      `render-live steady frame: p95=${percentile(frameMs, 0.95)}ms ` +
+      `${engine} steady frame: p95=${percentile(frameMs, 0.95)}ms ` +
         `over ${frameMs.length} frame(s)`,
     );
     heapSamples.push(await heapBytes(client));
@@ -296,7 +329,7 @@ export async function runRenderLive({ derivedDir, log = () => {} }) {
     for (let i = 0; i < PATCH_ITERATIONS; i += 1) {
       patchMs.push(/** @type {number} */ (await page.evaluate(() => window.__bench.patch())));
     }
-    log(`render-live patch: p95=${percentile(patchMs, 0.95)}ms over ${patchMs.length} sample(s)`);
+    log(`${engine} patch: p95=${percentile(patchMs, 0.95)}ms over ${patchMs.length} sample(s)`);
     heapSamples.push(await heapBytes(client));
 
     if (pageErrors.length > 0) {
@@ -313,9 +346,11 @@ export async function runRenderLive({ derivedDir, log = () => {} }) {
       patchMs,
       peakBytes,
       nodeCount,
+      engine,
     });
-    const target = await writeReport(derivedDir, "render-live", results);
-    log(`recorded live render metrics -> ${target} (peak heap ${peakBytes} bytes)`);
+    const suiteName = engine === "konva" ? "render-live" : `render-live-${engine}`;
+    const target = await writeReport(derivedDir, suiteName, results);
+    log(`recorded ${engine} live render metrics -> ${target} (peak heap ${peakBytes} bytes)`);
     return { results, target, crossCheckBytes };
   } finally {
     if (browser !== undefined) await browser.close();

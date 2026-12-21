@@ -51,6 +51,26 @@ export class UnknownRendererKindError extends Error {
 }
 
 /**
+ * Raised when a kind needs asynchronous backend construction but was requested through the
+ * synchronous factory. PixiJS v8 `Application.init()` is async (S1-1.1, decision D1).
+ */
+export class AsyncRendererKindError extends Error {
+  /** The kind that requires the async factory. */
+  public readonly kind: string;
+  /** The factory callers should use instead. */
+  public readonly useFactory: string;
+
+  public constructor(kind: string, useFactory = "createRendererAsync") {
+    super(
+      `renderer kind ${JSON.stringify(kind)} is constructed asynchronously; use ${useFactory}()`,
+    );
+    this.name = "AsyncRendererKindError";
+    this.kind = kind;
+    this.useFactory = useFactory;
+  }
+}
+
+/**
  * Raised when a kind is recognised but deliberately unavailable.
  *
  * Distinct from {@link UnknownRendererKindError}: "you asked for a typo" and "the canvas backend is

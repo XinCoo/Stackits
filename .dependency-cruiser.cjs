@@ -83,6 +83,20 @@ module.exports = {
       to: { path: ["^konva", "^react-konva", "(^|/)node_modules/(react-)?konva/"] },
     },
     {
+      name: "renderer-does-not-import-pixi",
+      comment:
+        "S1-1.1 decision D3/ADR 0015 confines the PixiJS import to exactly one file: " +
+        "packages/renderer/src/pixi-backend.ts. The same single-file exception pattern as the " +
+        "Konva rule keeps every other renderer source free of a drawing-library type, which is " +
+        "the whole point of architecture rule 2.",
+      severity: "error",
+      from: {
+        path: "(^|/)packages/renderer/src/",
+        pathNot: "(^|/)packages/renderer/src/pixi-backend\\.ts$",
+      },
+      to: { path: ["^pixi\\.js$", "^@pixi/", "(^|/)node_modules/pixi\\.js/"] },
+    },
+    {
       name: "services-do-not-depend-on-renderer",
       comment:
         "Services own parsing hand-off, history, import policy, and licensing. They must not know " +

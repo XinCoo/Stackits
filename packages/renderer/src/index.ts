@@ -21,3 +21,5 @@ export * from "./default-renderer.js";
 export * from "./mock-renderer.js";
 export * from "./factory.js";
 export { KonvaBackend } from "./konva-backend.js";
+export { PixiBackend } from "./pixi-backend.js";
+export * from "./scene-candidates.js";

@@ -40,6 +40,7 @@ describe("renderer interface surface (AC1)", () => {
     const interfaceSource = readPackageFile("src/renderer.ts");
 
     expect(interfaceSource).not.toMatch(/konva/i);
+    expect(interfaceSource).not.toMatch(/pixi/i);
   });
 
   it("imports Konva in exactly one source file", () => {
@@ -55,7 +56,9 @@ describe("renderer interface surface (AC1)", () => {
       "src/mock-renderer.ts",
       "src/factory.ts",
       "src/index.ts",
+      "src/scene-candidates.ts",
       allowed,
+      "src/pixi-backend.ts",
     ] as const;
 
     for (const file of sources) {
@@ -64,6 +67,11 @@ describe("renderer interface surface (AC1)", () => {
         continue;
       }
       expect(readPackageFile(file), file).not.toMatch(/from\s+["'](?:react-)?konva["']/i);
+      if (file === "src/pixi-backend.ts") {
+        expect(readPackageFile(file)).toMatch(/from\s+["']pixi\.js["']/);
+      } else {
+        expect(readPackageFile(file), file).not.toMatch(/from\s+["']pixi\.js["']/);
+      }
     }
   });
 
@@ -86,16 +94,21 @@ describe("renderer dependencies (AC4)", () => {
 
   const manifest = JSON.parse(readPackageFile("package.json")) as PackageManifest;
 
-  it("depends on @stackits/shared-types and exactly one drawing library", () => {
+  it("depends on @stackits/shared-types and the two spike drawing libraries", () => {
     expect(manifest.dependencies).toEqual({
       "@stackits/shared-types": "workspace:*",
       konva: "^9.3.22",
+      "pixi.js": "8.24.0",
     });
   });
 
   it("declares no runtime dependency outside the workspace and the one allowed library", () => {
     const names = Object.keys(manifest.dependencies ?? {});
 
-    expect(names.every((name) => name.startsWith("@stackits/") || name === "konva")).toBe(true);
+    expect(
+      names.every(
+        (name) => name.startsWith("@stackits/") || name === "konva" || name === "pixi.js",
+      ),
+    ).toBe(true);
   });
 });

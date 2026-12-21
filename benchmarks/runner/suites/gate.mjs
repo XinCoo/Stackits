@@ -71,6 +71,14 @@ export const BUDGETS = Object.freeze({
     "fixture-200000-patch": Object.freeze({ "latencyMs.p95": 5 }),
     "fixture-200000-peak-memory": Object.freeze({ peakMemoryBytes: 1024 * 1024 * 1024 }),
   }),
+  // S1-1.1: identical ceilings for the Pixi spike so the comparison is apples-to-apples with the
+  // optimised Konva baseline above. A miss here is the signal to try the LeaferJS control.
+  "render-live-pixi": Object.freeze({
+    "fixture-200000-pixi-first-frame": Object.freeze({ "latencyMs.p95": 1000 }),
+    "fixture-200000-pixi-steady-frame": Object.freeze({ "latencyMs.p95": 33 }),
+    "fixture-200000-pixi-patch": Object.freeze({ "latencyMs.p95": 5 }),
+    "fixture-200000-pixi-peak-memory": Object.freeze({ peakMemoryBytes: 1024 * 1024 * 1024 }),
+  }),
 });
 
 /**
@@ -162,7 +170,15 @@ export function evaluateResult(result) {
  */
 export async function runGate({
   derivedDir,
-  suites = ["parse", "parse-model", "render", "patch", "project", "render-live"],
+  suites = [
+    "parse",
+    "parse-model",
+    "render",
+    "patch",
+    "project",
+    "render-live",
+    "render-live-pixi",
+  ],
 }) {
   /** @type {GateCheck[]} */
   const checks = [];

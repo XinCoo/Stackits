@@ -18,6 +18,8 @@ const sourceIndex = (pkg) => resolve(repoRoot, "packages", pkg, "src", "index.ts
 export default {
   root: here,
   resolve: {
+    // One Pixi copy only: two module instances would create two WebGL contexts and inflate memory.
+    dedupe: ["pixi.js"],
     alias: [
       { find: /^@stackits\/shared-types$/, replacement: sourceIndex("shared-types") },
       { find: /^@stackits\/renderer$/, replacement: sourceIndex("renderer") },

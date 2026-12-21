@@ -32,6 +32,11 @@ export default defineConfig({
         find: /^konva$/,
         replacement: fromRoot("./packages/renderer/test/stubs/konva.ts"),
       },
+      // PixiJS v8 imports WebGL/DOM at module load; unit tests use injected structural fakes.
+      {
+        find: /^pixi\.js$/,
+        replacement: fromRoot("./packages/renderer/test/stubs/pixi.ts"),
+      },
       { find: /^@stackits\/services$/, replacement: fromRoot("./packages/services/src/index.ts") },
       { find: /^@stackits\/ui$/, replacement: fromRoot("./apps/ui/src/index.ts") },
     ],

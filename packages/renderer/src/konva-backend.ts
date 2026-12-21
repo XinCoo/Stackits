@@ -26,7 +26,7 @@
 import Konva from "konva";
 
 import type { DocumentModel, Matrix, NodeId, SceneNode } from "@stackits/shared-types";
-import { decompose, isContainerNode, multiply } from "@stackits/shared-types";
+import { decompose } from "@stackits/shared-types";
 
 import type {
   ExportOptions,
@@ -38,25 +38,11 @@ import type {
   RenderOptions,
   Viewport,
 } from "./renderer.js";
-import {
-  composeWorldTransform,
-  RendererCapabilityError,
-  RendererNotMountedError,
-} from "./renderer.js";
-import { isNodeDrawable } from "./renderer.js";
+import { RendererCapabilityError, RendererNotMountedError } from "./renderer.js";
 import { RendererAlreadyMountedError, RendererHostNotFoundError } from "./errors.js";
 import { documentToScreenPoint, screenToDocumentPoint } from "./viewport.js";
-import {
-  MAX_VISIBLE_SHAPES,
-  SHAPES_PER_FRAME,
-  intersects,
-  nearestFirst,
-  nodeWorldBounds,
-  viewportCentre,
-  visibleDocRect,
-  type Bounds,
-  type CullCandidate,
-} from "./culling.js";
+import { selectSceneCandidates, type SceneCandidate } from "./scene-candidates.js";
+import { SHAPES_PER_FRAME } from "./culling.js";
 /** Minimal structural view of the mount host; no DOM type enters a public signature. */
 export interface KonvaHost {
   readonly clientWidth?: number;
@@ -202,16 +188,6 @@ function defaultFrameScheduler(task: () => void): void {
 }
 
 /** Injectable edges of Konva. Production uses {@link DEFAULT_DEPS}; tests inject fakes. */
-/** A drawable leaf plus everything needed to flatten it onto the Konva layer. */
-interface SceneCandidate extends CullCandidate<SceneNode> {
-  readonly layerId: string;
-  readonly world: Matrix;
-  readonly opacity: number;
-}
-
-/** Small document-unit expansion so a node on the viewport edge does not pop while panning. */
-const CULL_MARGIN = 16;
-
 export interface KonvaBackendDependencies {
   readonly resolveHost: (hostElementId: string) => KonvaHost | null;
   readonly createStage: (host: KonvaHost, width: number, height: number) => StageLike;
@@ -600,76 +576,10 @@ export class KonvaBackend implements RendererBackend {
     this.paintOrder.length = 0;
 
     const generation = ++this.cullGeneration;
-    const candidates: SceneCandidate[] = [];
-    const filter = options?.layerFilter ?? null;
-    const visibleRect = visibleDocRect(viewport, CULL_MARGIN);
-    for (const documentLayer of doc.layers) {
-      if (!documentLayer.visible) continue;
-      if (filter !== null && !filter.includes(documentLayer.id)) continue;
-      this.collectCandidates(
-        documentLayer.childIds,
-        doc,
-        documentLayer.id,
-        documentLayer.transform,
-        1,
-        options,
-        visibleRect,
-        candidates,
-      );
-    }
-
-    const visible = candidates.filter((candidate) => intersects(candidate.bounds, visibleRect));
-    const exceeds = visible.length > MAX_VISIBLE_SHAPES;
-    const centre = viewportCentre(viewport);
-    const selected = exceeds
-      ? nearestFirst(visible, centre.x, centre.y, MAX_VISIBLE_SHAPES)
-      : visible;
-    // Ranking is for selection only; shapes must be added in paint order for z-order + hit tests.
-    const ordered = [...selected].sort((a, b) => a.order - b.order);
+    // S1-1.1 decision D2: the same pure traversal feeds every backend so benchmark comparisons
+    // cannot diverge on culling or paint order.
+    const { ordered, exceeds } = selectSceneCandidates(doc, viewport, options);
     this.scheduleShapes(ordered, generation, exceeds);
-  }
-
-  /** Depth-first in paint order; groups only propagate visibility, never a nested transform. */
-  private collectCandidates(
-    childIds: readonly NodeId[],
-    doc: DocumentModel,
-    layerId: string,
-    layerTransform: Matrix,
-    parentOpacity: number,
-    options: RenderOptions | undefined,
-    visibleRect: Bounds,
-    out: SceneCandidate[],
-  ): void {
-    for (const id of childIds) {
-      const node = doc.nodes[id];
-      if (node === undefined) continue;
-      if (!isNodeDrawable(node, options, parentOpacity > 0)) continue;
-      const opacity = parentOpacity * node.opacity;
-      if (isContainerNode(node)) {
-        // Container nodes (`svg` root and `group`) propagate paint order and opacity but draw no
-        // shape of their own. The `<svg>` viewport is the canvas (ADR 0012).
-        // The svg root contributes its own resolved matrix exactly once; groups keep the parent
-        // matrix because their children already store resolved coordinates (rule 3).
-        const childTransform =
-          node.kind === "svg" ? multiply(layerTransform, node.transform) : layerTransform;
-        this.collectCandidates(
-          node.childIds,
-          doc,
-          layerId,
-          childTransform,
-          opacity,
-          options,
-          visibleRect,
-          out,
-        );
-        continue;
-      }
-      // Rule 3 + AC: one composed world matrix feeds both culling and the flat shape attributes.
-      const world = composeWorldTransform([layerTransform, node.transform]);
-      const bounds = nodeWorldBounds(node, world);
-      if (!intersects(bounds, visibleRect)) continue;
-      out.push({ node, order: out.length, bounds, layerId, world, opacity });
-    }
   }
 
   /** Add one selected candidate as a flat shape; the only place that mutates the scene maps. */

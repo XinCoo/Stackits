@@ -36,6 +36,10 @@ export default defineConfig({
         find: /^konva$/,
         replacement: fromRoot("./packages/renderer/test/stubs/konva.ts"),
       },
+      {
+        find: /^pixi\.js$/,
+        replacement: fromRoot("./packages/renderer/test/stubs/pixi.ts"),
+      },
     ],
   },
   test: {

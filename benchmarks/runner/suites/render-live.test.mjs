@@ -62,6 +62,24 @@ describe("render-live pure stats", () => {
     expect(memory.latencyMs).toEqual({ p50: 0, p95: 0, mean: 0, min: 0, max: 0 });
   });
 
+  it("names Pixi fixtures and the Pixi suite so both engines are compared with one budget", () => {
+    const results = buildReport({
+      firstFrameMs: [100],
+      frameMs: [20, 20],
+      patchMs: [1],
+      peakBytes: 123456,
+      nodeCount: 200000,
+      engine: "pixi",
+    });
+    expect(results.map((row) => row.fixture)).toEqual([
+      "fixture-200000-pixi-first-frame",
+      "fixture-200000-pixi-steady-frame",
+      "fixture-200000-pixi-patch",
+      "fixture-200000-pixi-peak-memory",
+    ]);
+    expect(results.every((row) => row.name === "render-live-pixi")).toBe(true);
+  });
+
   it("survives a JSON round-trip (gate reads the written file)", () => {
     const results = buildReport({
       firstFrameMs: [123.4567],

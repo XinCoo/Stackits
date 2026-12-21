@@ -106,6 +106,7 @@ I. JSDoc块必须闭合：未闭合的 `/* ... */` 会把后续字段吞进注�
 | S0-5.2      | Konva 后端单文件接入：`createRenderer("konva")` 可用；空画布挂载、扁平 transform、单节点 patch、hitTest 映射；ADR 0011；依赖规则文件级豁免 | `HEAD`（S0-5.2 提交） |
 | S0-6.2      | AST→文档模型流式映射：`ParsePipeline`、安全策略统一到 Rust 解析路径、`svg` 根节点类型；ADR 0012；双向契约与分帧让出门禁 | `56a140d` |
 | S0-UI-1     | 打开→解析→渲染端到端：注入式 `createOpenFlow` / `createEditorRuntime`、独立 IO store、滚轮缩放与拖拽平移的视口同步、`.stackits` 闭环；ADR 0013 | `HEAD`（S0-UI-1 提交） |
+| S1-1.1      | PixiJS v8 备选渲染后端 Spike：共享视口裁剪、异步工厂、公平双 suite（Konva 93.5ms vs Pixi 18ms）；ADR 0015 | 未提交（由用户自行提交） |
 ### 3.2 规则落点（改代码前先看这里）
 
 | 硬规则             | 落点                                                                                                                                                                                   | 门禁                                                                  |
@@ -130,6 +131,7 @@ I. JSDoc块必须闭合：未闭合的 `/* ... */` 会把后续字段吞进注�
 | 磁盘持久化（S0-4.2） | `packages/shared-types/src/contracts/project.ts`（7 schema）⇄ `crates/contracts/src/lib.rs`（4 struct）；`packages/core/src/model/project-io.ts` 帧编解码 + `hydrateNodeTable`；`apps/desktop/src-tauri/src/project_io.rs` ZIP32 + `commands.rs` raw 命令；`apps/ui/src/project-worker.ts` + Web Worker；ADR 0010（meta 在 body 前缀，不走 headers） | `packages/core/test/project-io.test.ts`（7 测试）+ `apps/ui/test/project-worker.test.ts`（5 测试）+ Rust `zip_round_trip`/frame 单测 + 双向 fixtures + `pnpm bench:gate`（project 三档 p95≤5000ms，实测 1796ms@200k） |
 | Konva 后端（S0-5.2） | `packages/renderer/src/konva-backend.ts`（`KonvaBackend`：`create()`/`withDependencies()`、挂载到字符串 host id、全图元同步、单节点 patch、hitTest 映射、`toRaster`）；`packages/renderer/src/errors.ts` 新增 `RendererCapabilityError`；`apps/ui/web/App.tsx` 默认挂载 Konva 后端；ADR 0011（单文件豁免、接口零泄漏、扁平 transform） | `packages/renderer/test/konva-backend.test.ts`（13 测试）+ `apps/ui/web/test/konva-mount.test.tsx`（2 测试）+ `packages/renderer/test/package-surface.test.ts`（5 测试）+ `pnpm verify`（Node 488 + Web 20 全绿） |
 | 端到端打开（S0-UI-1） | `apps/ui/src/{open-flow,runtime,viewport-math,viewport-sync}.ts`（纯逻辑、注入 IPC/Renderer/stores）；`apps/ui/src/stores/io-status-store.ts`（transient IO 状态）；`apps/ui/web/{App.tsx,layout/AppShell.tsx,stores-context.tsx}`（只调 runtime 动作、只读 store）；ADR 0013（runtime 组合点、IO 独立 store、视口单向同步） | `apps/ui/test/{open-flow,viewport-math}.test.ts`（4+5 测试）+ `apps/ui/web/test/open-flow.test.tsx`（4 测试）+ `pnpm verify`（Node 511 + Web 24 全绿）+ `docs/manual-test-m0-open.md`（真人 GUI 脚本） |
+| Pixi 备选后端（S1-1.1） | `packages/renderer/src/pixi-backend.ts`（Pixi v8 WebGL 后端，唯一允许 import `pixi.js` 的文件）；`scene-candidates.ts`（Konva/Pixi 共用裁剪与 paint-order）；`factory.ts` `createRendererAsync`；ADR 0015（条件分支：Pixi 18ms 达标，不引入 LeaferJS，不切默认） | `packages/renderer/test/{pixi-backend,scene-candidates}.test.ts`（9+3 测试）+ `package-surface.test.ts`（禁止 Pixi 类型泄漏）+ `pnpm depcheck:arch`（9 规则）+ `pnpm verify`（Node 569 + Web 24 全绿）+ `benchmarks/derived/render-bench-pixi.json`；`pnpm bench:gate` 仍因 Konva 稳态 93.5ms 超预算失败 1 条（M0 遗留，Pixi suite 全过） |
 ### 3.3 门禁清单（收尾必跑）
 
 ```
