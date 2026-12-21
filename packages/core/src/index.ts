@@ -13,3 +13,5 @@ export * from "./model/node-table.js";
 export * from "./model/project-io.js";
 export * from "./shortcuts.js";
 export * from "./traversal.js";
+export * from "./commands/index.js";
+export * from "./history.js";

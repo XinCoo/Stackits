@@ -20,6 +20,7 @@ export const FILE_NAMES = Object.freeze({
   "parse-model": "parse-model.json",
   render: "render.json",
   patch: "patch-bench.json",
+  command: "command-bench.json",
   "render-live": "render-bench.json",
   "render-live-pixi": "render-bench-pixi.json",
   gate: "gate.json",
@@ -27,7 +28,7 @@ export const FILE_NAMES = Object.freeze({
 
 /** Suite names the runner knows how to execute. */
 export const SUITE_NAMES = Object.freeze(
-  /** @type {const} */ (["gen", "parse", "render", "patch", "gate"]),
+  /** @type {const} */ (["gen", "parse", "render", "patch", "command", "gate"]),
 );
 
 /**

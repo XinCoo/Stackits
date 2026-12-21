@@ -56,6 +56,24 @@ export const BUDGETS = Object.freeze({
     "fixture-20000.svg": Object.freeze({ "latencyMs.p95": 5 }),
     "fixture-200000.svg": Object.freeze({ "latencyMs.p95": 5 }),
   }),
+  // S1-1.2: each core editing command (set-node-props / add-node / remove-node / move-node)
+  // must complete an apply+revert cycle inside the 5 ms single-edit gate at every fixture size.
+  // Kept in the same budget table but evaluated by a dedicated `command:gate` subcommand so the
+  // known Konva steady-frame miss in `bench:gate` cannot mask a command regression.
+  command: Object.freeze({
+    "fixture-1000-set-node-props.svg": Object.freeze({ "latencyMs.p95": 5 }),
+    "fixture-1000-add-node.svg": Object.freeze({ "latencyMs.p95": 5 }),
+    "fixture-1000-remove-node.svg": Object.freeze({ "latencyMs.p95": 5 }),
+    "fixture-1000-move-node.svg": Object.freeze({ "latencyMs.p95": 5 }),
+    "fixture-20000-set-node-props.svg": Object.freeze({ "latencyMs.p95": 5 }),
+    "fixture-20000-add-node.svg": Object.freeze({ "latencyMs.p95": 5 }),
+    "fixture-20000-remove-node.svg": Object.freeze({ "latencyMs.p95": 5 }),
+    "fixture-20000-move-node.svg": Object.freeze({ "latencyMs.p95": 5 }),
+    "fixture-200000-set-node-props.svg": Object.freeze({ "latencyMs.p95": 5 }),
+    "fixture-200000-add-node.svg": Object.freeze({ "latencyMs.p95": 5 }),
+    "fixture-200000-remove-node.svg": Object.freeze({ "latencyMs.p95": 5 }),
+    "fixture-200000-move-node.svg": Object.freeze({ "latencyMs.p95": 5 }),
+  }),
   // AC2: one full .stackits save+load cycle at the 200 000-node / 50 MB ceiling must stay ≤ 5 s.
   // Smaller fixtures share the ceiling: the promise is about the large-file case, not micro speed.
   project: Object.freeze({

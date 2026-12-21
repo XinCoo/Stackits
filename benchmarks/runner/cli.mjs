@@ -37,6 +37,7 @@ import { describePatchBaseline, describePatchSuites } from "./suites/patch.mjs";
 import { describeProjectSuites } from "./suites/project.mjs";
 import { describeRenderSuites } from "./suites/render.mjs";
 
+import { describeCommandSuites } from "./suites/command.mjs";
 const RUNNER_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(RUNNER_DIR, "..", "..");
 const DERIVED_DIR = join(REPO_ROOT, "benchmarks", "derived");
@@ -111,7 +112,7 @@ async function commandGen(nodeCounts) {
 }
 
 /**
- * @param {"parse" | "render" | "patch" | "project"} suiteName
+ * @param {"parse" | "render" | "patch" | "project" | "command"} suiteName
  * @param {{ nodeCounts: readonly number[], iterations: number | undefined }} flags
  * @returns {Promise<void>}
  */
@@ -129,21 +130,26 @@ async function commandMeasure(suiteName, flags) {
             nodeCounts: flags.nodeCounts,
             iterations: flags.iterations ?? 3,
           })
-        : suiteName === "render"
-          ? describeRenderSuites({
+        : suiteName === "command"
+          ? describeCommandSuites({
               nodeCounts: flags.nodeCounts,
-              iterations: flags.iterations ?? 5,
+              iterations: flags.iterations ?? 20,
             })
-          : [
-              ...describePatchSuites({
+          : suiteName === "render"
+            ? describeRenderSuites({
                 nodeCounts: flags.nodeCounts,
-                iterations: flags.iterations ?? 20,
-              }),
-              describePatchBaseline(
-                flags.nodeCounts[flags.nodeCounts.length - 1] ?? 200000,
-                flags.iterations ?? 20,
-              ),
-            ];
+                iterations: flags.iterations ?? 5,
+              })
+            : [
+                ...describePatchSuites({
+                  nodeCounts: flags.nodeCounts,
+                  iterations: flags.iterations ?? 20,
+                }),
+                describePatchBaseline(
+                  flags.nodeCounts[flags.nodeCounts.length - 1] ?? 200000,
+                  flags.iterations ?? 20,
+                ),
+              ];
 
   /** @type {import("./harness.mjs").SuiteResult[]} */
   const results = [];
@@ -221,6 +227,41 @@ async function commandGate() {
 }
 
 /**
+ * Evaluates only the command suite. Kept separate from `bench:gate` so the known Konva
+ * steady-frame miss cannot mask a command regression (S1-1.2 decision D4-A).
+ *
+ * @returns {Promise<number>} Process exit code.
+ */
+async function commandGateOnly() {
+  const { checks, skippedSuites, unbudgeted, failed, passed } = await runGate({
+    derivedDir: DERIVED_DIR,
+    suites: ["command"],
+  });
+
+  for (const suite of skippedSuites) {
+    log(`skip suite ${suite}: no recorded result (run \`pnpm bench:command\` first)`);
+  }
+  for (const entry of unbudgeted) {
+    log(`skip ${entry}: no budget defined for this fixture size`);
+  }
+  for (const check of checks) {
+    const verdict = check.passed ? "ok  " : "FAIL";
+    const suffix = check.note === undefined ? "" : ` (${check.note})`;
+    log(
+      `${verdict} ${check.suite}/${check.fixture} ${check.metric}=${check.actual} ` +
+        `budget=${check.budget}${suffix}`,
+    );
+  }
+
+  if (checks.length === 0) {
+    log("command gate: no budgeted results recorded yet - nothing to enforce");
+    return 0;
+  }
+  log(`command gate: ${passed} passed, ${failed} failed`);
+  return failed === 0 ? 0 : 1;
+}
+
+/**
  * Entry point.
  *
  * @param {readonly string[]} argv `process.argv.slice(2)`.
@@ -246,6 +287,9 @@ export async function main(argv) {
     case "patch":
       await commandMeasure("patch", flags);
       return 0;
+    case "command":
+      await commandMeasure("command", flags);
+      return 0;
     case "project":
       await commandMeasure("project", flags);
       return 0;
@@ -263,6 +307,8 @@ export async function main(argv) {
     }
     case "gate":
       return commandGate();
+    case "command:gate":
+      return commandGateOnly();
     case "all": {
       await commandGen(flags.nodeCounts);
       await commandMeasure("parse", flags);
@@ -276,7 +322,7 @@ export async function main(argv) {
     }
     case undefined:
       log(
-        "usage: node benchmarks/runner/cli.mjs <gen|parse|parse-model|render|patch|project|render-live|render-live:pixi|gate|all> [--nodes=...] [--iterations=...]",
+        "usage: node benchmarks/runner/cli.mjs <gen|parse|parse-model|render|patch|command|project|render-live|render-live:pixi|gate|all> [--nodes=...] [--iterations=...]",
       );
       return 1;
     default:

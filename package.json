@@ -28,6 +28,7 @@
     "bench:render": "node benchmarks/runner/cli.mjs render",
     "bench:render-live": "node benchmarks/runner/cli.mjs render-live",
     "bench:patch": "node benchmarks/runner/cli.mjs patch",
+    "bench:command": "node benchmarks/runner/cli.mjs command && node benchmarks/runner/cli.mjs command:gate",
     "bench:project": "node benchmarks/runner/cli.mjs project",
     "bench:gate": "node benchmarks/runner/cli.mjs gate",
     "depcheck:arch": "node scripts/depcheck-arch.mjs",

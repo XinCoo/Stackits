@@ -54,6 +54,19 @@ module.exports = {
       to: { path: ["^@stackits/renderer$", "(^|/)packages/renderer/(src|dist)/"] },
     },
     {
+      name: "core-does-not-depend-on-ui",
+      comment:
+        "Core owns the document model and its editing commands (S1-1.2). Depending on the UI " +
+        "would invert the layering: a pure, headless, Node-testable package must not reach the " +
+        "React tree. Commands are factories in core precisely so apps/ui/src/stores can call them " +
+        "without pulling a view layer into the model.",
+      severity: "error",
+      from: { path: "(^|/)packages/core/src/" },
+      to: {
+        path: ["^@stackits/ui$", "(^|/)apps/ui/(src|dist|web)/", "(^|/)packages/ui/(src|dist)/"],
+      },
+    },
+    {
       name: "renderer-only-knows-shared-types",
       comment:
         "A renderer backend receives node data and viewport state, nothing else. Reaching into " +
