@@ -81,8 +81,12 @@ export const BUDGETS = Object.freeze({
     "fixture-20000.svg": Object.freeze({ "latencyMs.p95": 5000 }),
     "fixture-200000.svg": Object.freeze({ "latencyMs.p95": 5000 }),
   }),
-  // S0-7.2 real-Chromium render gate. Four distinct fixtures carry four distinct metrics so the
-  // gate's dot-path reader stays unchanged. 1 GiB is the story's AC4 ceiling (1 GiB, not 1 MB).
+  // S0-7.2 real-Chromium render gate (Konva, the pre-S1-1.3 default engine). Four distinct fixtures
+  // carry four distinct metrics so the gate's dot-path reader stays unchanged. 1 GiB is the story's
+  // AC4 ceiling (1 GiB, not 1 MB). Kept in the budget table as the Konva control and measured by
+  // `bench:render-live` / `bench:all`, but NOT part of the default gate since S1-1.3 switched the
+  // default engine to Pixi — a switch of default engine, not a retirement of the data.
+  // Pass `includeKonva: true` (CLI `--konva`) to enforce these ceilings again.
   "render-live": Object.freeze({
     "fixture-200000-first-frame": Object.freeze({ "latencyMs.p95": 1000 }),
     "fixture-200000-steady-frame": Object.freeze({ "latencyMs.p95": 33 }),
@@ -177,7 +181,7 @@ export function evaluateResult(result) {
  * A gate that reds on "nothing measured yet" trains people to ignore it, which is worse than a
  * gate that says exactly what it did not check.
  *
- * @param {{ derivedDir: string, suites?: readonly string[] }} options
+ * @param {{ derivedDir: string, suites?: readonly string[], includeKonva?: boolean }} options
  * @returns {Promise<{
  *   checks: GateCheck[],
  *   skippedSuites: string[],
@@ -186,18 +190,7 @@ export function evaluateResult(result) {
  *   passed: number,
  * }>}
  */
-export async function runGate({
-  derivedDir,
-  suites = [
-    "parse",
-    "parse-model",
-    "render",
-    "patch",
-    "project",
-    "render-live",
-    "render-live-pixi",
-  ],
-}) {
+export async function runGate({ derivedDir, suites, includeKonva = false }) {
   /** @type {GateCheck[]} */
   const checks = [];
   /** @type {string[]} */
@@ -205,7 +198,20 @@ export async function runGate({
   /** @type {string[]} */
   const unbudgeted = [];
 
-  for (const suite of suites) {
+  // S1-1.3: Konva is no longer the default engine; `render-live` is excluded from the default
+  // gate (the known 93.5 ms steady-frame miss is a documented M0 gap, not a new regression).
+  // A caller-supplied `suites` list is authoritative; includeKonva only augments the default set.
+  const effectiveSuites = suites ?? [
+    "parse",
+    "parse-model",
+    "render",
+    "patch",
+    "project",
+    ...(includeKonva ? ["render-live"] : []),
+    "render-live-pixi",
+  ];
+
+  for (const suite of effectiveSuites) {
     const report = await readReport(derivedDir, suite);
     if (report === null || report.results.length === 0) {
       skippedSuites.push(suite);

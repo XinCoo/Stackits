@@ -9,7 +9,7 @@
 
 import type { Document } from "@stackits/shared-types";
 import type { Renderer, RendererBackend } from "@stackits/renderer";
-import { createRendererForBackend } from "@stackits/renderer";
+import { createRendererForBackend, createViewport } from "@stackits/renderer";
 import type { PagePreset } from "@stackits/services";
 import { createDocument } from "@stackits/services";
 
@@ -31,6 +31,31 @@ export interface BootEditorOptions {
   readonly viewport?: { readonly width: number; readonly height: number };
 }
 
+export interface BootEditorAsyncOptions {
+  /** Host element id the renderer mounts into. */
+  readonly hostId: string;
+  /**
+   * An already-constructed renderer façade, or a promise of one — the composition root owns
+   * construction (e.g. `createRendererAsync("pixi")`), boot only awaits, mounts and renders.
+   * Keeping this a `Renderer` means no Pixi/Konva type ever crosses into `apps/ui`, and the
+   * synchronous seam stays intact.
+   */
+  readonly renderer: Renderer | Promise<Renderer>;
+  readonly documentName?: string;
+  readonly pagePreset?: PagePreset;
+  readonly viewport?: { readonly width: number; readonly height: number };
+}
+
+/**
+ * Bind an already-built document and renderer façade into a session.
+ * Shared by the synchronous (`bootEditor`) and asynchronous (`bootEditorAsync`) paths.
+ */
+function finishSession(document: Document, renderer: Renderer, hostId: string): EditorSession {
+  renderer.mount(hostId);
+  renderer.render(document);
+  return { document, renderer };
+}
+
 /**
  * Create a new session: one document plus a renderer bound to it.
  *
@@ -48,8 +73,27 @@ export function bootEditor(options: BootEditorOptions): EditorSession {
     height: document.canvas.height,
   };
   const renderer = createRendererForBackend(options.backend, viewport.width, viewport.height);
-  renderer.mount(options.hostId);
-  renderer.render(document);
+  return finishSession(document, renderer, options.hostId);
+}
 
-  return { document, renderer };
+/**
+ * Async counterpart of {@link bootEditor} for backends whose construction awaits (PixiJS v8 calls
+ * `Application.init()`). The renderer is constructed by the caller and passed in already ready, so
+ * this function introduces no drawing-library type and stays a pure composition step.
+ *
+ * @throws RangeError when the document name is blank.
+ */
+export async function bootEditorAsync(options: BootEditorAsyncOptions): Promise<EditorSession> {
+  const documentName = options.documentName?.trim() ?? "Untitled";
+  if (documentName.length === 0) throw new RangeError("documentName must not be blank");
+
+  const renderer = await options.renderer;
+  const preset = options.pagePreset ?? "single-column";
+  const document = createDocument({ name: documentName, preset });
+  const viewport = options.viewport ?? {
+    width: document.canvas.width,
+    height: document.canvas.height,
+  };
+  renderer.setViewport(createViewport(viewport.width, viewport.height));
+  return finishSession(document, renderer, options.hostId);
 }

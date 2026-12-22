@@ -33,6 +33,7 @@ import {
   THEME_ATTRIBUTE,
   createEditorStores,
 } from "@stackits/ui";
+import { HeadlessBackend } from "@stackits/renderer";
 import { createDocument } from "@stackits/services";
 
 import { App } from "../App.js";
@@ -65,7 +66,7 @@ beforeEach(() => {
 
 describe("AppShell layout (AC1)", () => {
   it("starts from the default widths and renders them on the panes", () => {
-    render(<App />);
+    render(<App backendFactory={() => new HeadlessBackend()} />);
 
     const left = screen.getByLabelText("Layers");
     const right = screen.getByLabelText("Properties");
@@ -75,7 +76,7 @@ describe("AppShell layout (AC1)", () => {
   });
 
   it("drags the left splitter and widens the left pane by the pointer delta", () => {
-    render(<App />);
+    render(<App backendFactory={() => new HeadlessBackend()} />);
 
     const splitter = screen.getByRole("separator", { name: "Resize left pane" });
     const left = screen.getByLabelText("Layers");
@@ -89,7 +90,7 @@ describe("AppShell layout (AC1)", () => {
   });
 
   it("drags the right splitter in the opposite direction", () => {
-    render(<App />);
+    render(<App backendFactory={() => new HeadlessBackend()} />);
 
     const splitter = screen.getByRole("separator", { name: "Resize right pane" });
     const right = screen.getByLabelText("Properties");
@@ -103,7 +104,7 @@ describe("AppShell layout (AC1)", () => {
   });
 
   it("clamps a drag past the pane's limits", () => {
-    render(<App />);
+    render(<App backendFactory={() => new HeadlessBackend()} />);
 
     const splitter = screen.getByRole("separator", { name: "Resize left pane" });
     const left = screen.getByLabelText("Layers");
@@ -117,7 +118,7 @@ describe("AppShell layout (AC1)", () => {
   });
 
   it("persists the dragged width so a reload restores it", async () => {
-    const { unmount } = render(<App />);
+    const { unmount } = render(<App backendFactory={() => new HeadlessBackend()} />);
 
     const splitter = screen.getByRole("separator", { name: "Resize left pane" });
     fireEvent.pointerDown(splitter, { button: 0, clientX: 240 });
@@ -131,13 +132,13 @@ describe("AppShell layout (AC1)", () => {
     });
 
     unmount();
-    render(<App />);
+    render(<App backendFactory={() => new HeadlessBackend()} />);
 
     expect(screen.getByLabelText("Layers").style.width).toBe("330px");
   });
 
   it("resizes from the keyboard as well as the pointer", () => {
-    render(<App />);
+    render(<App backendFactory={() => new HeadlessBackend()} />);
 
     const splitter = screen.getByRole("separator", { name: "Resize left pane" });
     act(() => {
@@ -150,7 +151,7 @@ describe("AppShell layout (AC1)", () => {
 
 describe("AppShell theme (AC2)", () => {
   it("writes the resolved theme onto the document element", async () => {
-    render(<App />);
+    render(<App backendFactory={() => new HeadlessBackend()} />);
 
     await waitFor(() => {
       expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("light");
@@ -162,7 +163,7 @@ describe("AppShell theme (AC2)", () => {
     // "light OS" the first click would land on `light` �?a correct result that says nothing about the
     // cycle. Starting from an explicit `light` makes the light �?dark step observable.
     window.localStorage.setItem(STORAGE_KEYS.theme, '"light"');
-    render(<App />);
+    render(<App backendFactory={() => new HeadlessBackend()} />);
 
     // Selected by `title` rather than by the visible text: the label reads "Light (system)" on a fresh
     // profile, and a test that hard-codes the starting preference would break the moment the default
@@ -186,7 +187,7 @@ describe("AppShell theme (AC2)", () => {
   it("restores a stored theme on mount", async () => {
     window.localStorage.setItem(STORAGE_KEYS.theme, '"dark"');
 
-    render(<App />);
+    render(<App backendFactory={() => new HeadlessBackend()} />);
 
     await waitFor(() => {
       expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("dark");
@@ -197,7 +198,7 @@ describe("AppShell theme (AC2)", () => {
     // 防错自检 C: corrupt JSON must degrade, not throw. The key is preset by an older build or a user.
     window.localStorage.setItem(STORAGE_KEYS.theme, "{not json");
 
-    render(<App />);
+    render(<App backendFactory={() => new HeadlessBackend()} />);
 
     await waitFor(() => {
       expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("light");
@@ -210,7 +211,7 @@ describe("canvas host (AC5)", () => {
   it("keeps one host element under StrictMode", () => {
     render(
       <StrictMode>
-        <App />
+        <App backendFactory={() => new HeadlessBackend()} />
       </StrictMode>,
     );
 
@@ -219,7 +220,7 @@ describe("canvas host (AC5)", () => {
   });
 
   it("exposes the host for a later renderer mount", () => {
-    render(<App />);
+    render(<App backendFactory={() => new HeadlessBackend()} />);
 
     const host = document.getElementById("stackits-canvas");
     expect(host).not.toBeNull();
@@ -230,7 +231,7 @@ describe("canvas host (AC5)", () => {
 describe("shortcuts (AC4)", () => {
   it("fires the open handler on Mod+O", () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
-    render(<App />);
+    render(<App backendFactory={() => new HeadlessBackend()} />);
 
     fireEvent.keyDown(document, { key: "o", ctrlKey: true });
 
@@ -239,7 +240,7 @@ describe("shortcuts (AC4)", () => {
 
   it("fires zoom on Mod+= and restores on Mod+0", () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
-    render(<App />);
+    render(<App backendFactory={() => new HeadlessBackend()} />);
 
     fireEvent.keyDown(document, { key: "=", ctrlKey: true });
     expect(info).toHaveBeenCalledWith(expect.stringContaining("zoom in"));
@@ -253,7 +254,7 @@ describe("shortcuts (AC4)", () => {
     render(
       <>
         <input aria-label="probe" />
-        <App />
+        <App backendFactory={() => new HeadlessBackend()} />
       </>,
     );
 
@@ -267,7 +268,7 @@ describe("shortcuts (AC4)", () => {
     // cover four combos between them; this one walks the whole table so a binding that silently
     // stopped announcing cannot hide behind the ones already asserted.
     const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
-    render(<App />);
+    render(<App backendFactory={() => new HeadlessBackend()} />);
 
     const presses: readonly (readonly [string, string])[] = [
       ["s", "save"],
@@ -293,7 +294,7 @@ describe("shortcuts (AC4)", () => {
 
 describe("store wiring", () => {
   it("boots with a document so the canvas host reports a page size", async () => {
-    render(<App />);
+    render(<App backendFactory={() => new HeadlessBackend()} />);
 
     await waitFor(() => {
       expect(screen.getByText(/单位$/)).toBeDefined();

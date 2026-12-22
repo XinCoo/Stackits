@@ -1,11 +1,20 @@
 /**
- * The application root (S0-3.1; Konva backend attached in S0-5.2; open flow wired in S0-UI-1).
+ * The application root (S0-3.1; Konva backend in S0-5.2; open flow in S0-UI-1; PixiJS became the
+ * default engine in S1-1.3).
  *
  * Owns the things that must exist exactly once per window: the store bundle, the renderer session
  * (booted after the canvas host exists), and the runtime that routes menu events into the open flow.
  * Everything visual below it is {@link AppShell}.
  *
- * ## Why the runtime is nullable
+ * ## Two startup seams
+ *
+ * `backendFactory` is the synchronous injection point kept for tests and for the Konva control
+ * backend: it builds a `RendererBackend` synchronously. Production uses `rendererFactory`, which
+ * resolves a fully-initialised `Renderer` façade asynchronously (PixiJS v8 needs `await init()`).
+ * Both converge on `bootEditor`/`bootEditorAsync`; neither leaks a drawing-library type into the
+ * shell.
+ *
+ * ## Why the runtime is nullable and the effect is cancelled
  *
  * React 18 `StrictMode` mounts, unmounts and remounts once in development. The boot effect creates a
  * fresh renderer on each pass; between the cleanup and the new effect the context briefly holds
@@ -14,12 +23,13 @@
 import { useEffect, useState } from "react";
 import type { ReactElement } from "react";
 
-import { KonvaBackend } from "@stackits/renderer";
-import type { RendererBackend } from "@stackits/renderer";
+import { createRendererAsync } from "@stackits/renderer";
+import type { Renderer, RendererBackend } from "@stackits/renderer";
 import { invokeCommand } from "@stackits/services";
 import type { ParseOptions, ParseSvgResponse } from "@stackits/shared-types";
 import {
   bootEditor,
+  bootEditorAsync,
   createEditorRuntime,
   createEditorStores,
   isDesktopHost,
@@ -28,7 +38,7 @@ import {
   pickOpenFile,
   probeStorage,
 } from "@stackits/ui";
-import type { EditorRuntime, EditorStores, OpenFlowIpc } from "@stackits/ui";
+import type { EditorRuntime, EditorSession, EditorStores, OpenFlowIpc } from "@stackits/ui";
 
 import { DebugPanel } from "./DebugPanel.js";
 import { AppShell } from "./layout/AppShell.js";
@@ -36,13 +46,19 @@ import { EditorRuntimeProvider, EditorStoresProvider, WebThemeProvider } from ".
 
 export interface AppProps {
   /**
-   * Backend factory for the editor session. Defaults to the Konva backend; tests inject a headless
-   * backend so they do not depend on a canvas implementation.
+   * Synchronous backend injection point. When supplied, the shell uses `bootEditor` with this
+   * backend (tests inject a headless backend; Konva control tests inject `KonvaBackend.create()`).
+   * Takes precedence over `rendererFactory` so existing control tests stay deterministic.
    */
   readonly backendFactory?: () => RendererBackend;
+  /**
+   * Asynchronous renderer-façade injection point. Defaults to `createRendererAsync("pixi")`, the
+   * production default engine. Tests inject a stub façade so they never load WebGL.
+   */
+  readonly rendererFactory?: () => Promise<Renderer>;
 }
 
-const defaultBackendFactory = (): RendererBackend => KonvaBackend.create();
+const defaultRendererFactory = (): Promise<Renderer> => createRendererAsync("pixi");
 
 /** The one host bridge the open flow uses. Kept outside render so its identity is stable. */
 const hostIpc: OpenFlowIpc = {
@@ -69,31 +85,63 @@ function useStores(): EditorStores {
 }
 
 /** The editor application. */
-export function App({ backendFactory = defaultBackendFactory }: AppProps = {}): ReactElement {
+export function App({
+  backendFactory,
+  rendererFactory = defaultRendererFactory,
+}: AppProps = {}): ReactElement {
   const stores = useStores();
   const [runtime, setRuntime] = useState<EditorRuntime | null>(null);
   const [hostReady] = useState(() => isDesktopHost());
 
   useEffect(() => {
-    const session = bootEditor({
-      hostId: "stackits-canvas",
-      backend: backendFactory(),
-      documentName: "未命名",
-      pagePreset: "single-column",
-    });
-    stores.open(session.document, null);
+    // StrictMode mounts, unmounts and remounts in development. An async boot may still be in
+    // flight when cleanup runs; `cancelled` prevents a stale session from being published and
+    // disposes the renderer that finished after its effect was torn down.
+    let cancelled = false;
+    let activeRuntime: EditorRuntime | undefined;
+    let activeRenderer: Renderer | undefined;
 
-    const nextRuntime = createEditorRuntime({ session, stores, ipc: hostIpc });
-    setRuntime(nextRuntime);
+    void (async () => {
+      let session: EditorSession;
+      if (backendFactory !== undefined) {
+        // Synchronous seam: no await, so the session is published in the same tick as the effect.
+        session = bootEditor({
+          hostId: "stackits-canvas",
+          backend: backendFactory(),
+          documentName: "未命名",
+          pagePreset: "single-column",
+        });
+      } else {
+        const renderer = await rendererFactory();
+        session = await bootEditorAsync({
+          hostId: "stackits-canvas",
+          renderer,
+          documentName: "未命名",
+          pagePreset: "single-column",
+        });
+      }
+
+      if (cancelled) {
+        // The effect was torn down while we awaited; never publish a stale session.
+        session.renderer.unmount();
+        return;
+      }
+
+      activeRenderer = session.renderer;
+      stores.open(session.document, null);
+      activeRuntime = createEditorRuntime({ session, stores, ipc: hostIpc });
+      setRuntime(activeRuntime);
+    })();
 
     return (): void => {
+      cancelled = true;
       setRuntime(null);
-      nextRuntime.dispose();
-      session.renderer.unmount();
+      activeRuntime?.dispose();
+      activeRenderer?.unmount();
       stores.close();
       stores.dispose();
     };
-  }, [stores, backendFactory]);
+  }, [stores, backendFactory, rendererFactory]);
 
   // Native menu clicks arrive as Tauri events, not commands. `onMenuEvent` is a no-op outside the
   // webview, so the same component works in jsdom layout tests.

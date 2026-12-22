@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render } from "@testing-library/react";
 
 import { THEME_ATTRIBUTE } from "@stackits/ui";
+import { KonvaBackend } from "@stackits/renderer";
 
 import { App } from "../App.js";
 
@@ -39,7 +40,7 @@ beforeEach(() => {
 
 describe("Konva composition root (AC2)", () => {
   it("mounts a stage into the canvas host and disposes it on unmount", () => {
-    const view = render(<App />);
+    const view = render(<App backendFactory={() => KonvaBackend.create()} />);
 
     expect(document.querySelectorAll("#stackits-canvas")).toHaveLength(1);
     expect(document.querySelectorAll('[data-konva-stage="true"]')).toHaveLength(1);
@@ -51,7 +52,7 @@ describe("Konva composition root (AC2)", () => {
   it("leaves exactly one stage after a StrictMode mount/unmount/remount cycle", () => {
     render(
       <StrictMode>
-        <App />
+        <App backendFactory={() => KonvaBackend.create()} />
       </StrictMode>,
     );
 

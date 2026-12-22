@@ -100,4 +100,36 @@ describe("gate over-budget interception", () => {
       await rm(derivedDir, { recursive: true, force: true });
     }
   });
+
+  it("excludes Konva from the default gate and includes it only on request", async () => {
+    const derivedDir = await mkdtemp(join(tmpdir(), "stackits-engine-gate-"));
+    try {
+      // A Konva report that would FAIL its budget: the default gate must not
+      // read it at all, while includeKonva must surface the failure.
+      await writeReport(
+        derivedDir,
+        "render-live",
+        buildReport({ ...WITHIN_BUDGET, firstFrameMs: [2000] }),
+      );
+      await writeReport(
+        derivedDir,
+        "render-live-pixi",
+        buildReport({ ...WITHIN_BUDGET, engine: "pixi" }),
+      );
+
+      const defaultSummary = await runGate({ derivedDir });
+      expect(defaultSummary.skippedSuites).not.toContain("render-live-pixi");
+      expect(defaultSummary.checks.every((check) => check.suite !== "render-live")).toBe(true);
+      expect(defaultSummary.failed).toBe(0);
+
+      const withKonva = await runGate({ derivedDir, includeKonva: true });
+      expect(withKonva.skippedSuites).not.toContain("render-live");
+      expect(withKonva.checks.some((check) => check.suite === "render-live" && !check.passed)).toBe(
+        true,
+      );
+      expect(withKonva.failed).toBe(1);
+    } finally {
+      await rm(derivedDir, { recursive: true, force: true });
+    }
+  });
 });

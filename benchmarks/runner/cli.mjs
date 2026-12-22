@@ -53,13 +53,15 @@ function log(message) {
  * Parses `--nodes=1000,20000` and `--iterations=3` style flags.
  *
  * @param {readonly string[]} argv
- * @returns {{ nodeCounts: readonly number[], iterations: number | undefined }}
+ * @returns {{ nodeCounts: readonly number[], iterations: number | undefined, includeKonva: boolean }}
  */
 function parseFlags(argv) {
   /** @type {readonly number[]} */
   let nodeCounts = DEFAULT_NODE_COUNTS;
   /** @type {number | undefined} */
   let iterations;
+  /** @type {boolean} */
+  let includeKonva = false;
 
   for (const arg of argv) {
     if (arg.startsWith("--nodes=")) {
@@ -79,12 +81,21 @@ function parseFlags(argv) {
         throw new RangeError(`--iterations must be a positive integer, received "${arg}"`);
       }
       iterations = parsed;
+    } else if (arg === "--konva") {
+      // Boolean flag: bare form enables the Konva control suite in the gate.
+      includeKonva = true;
+    } else if (arg.startsWith("--konva=")) {
+      // `--key=value` form (防错自检 E): only true/false are valid; empty/missing value throws.
+      const value = arg.slice("--konva=".length);
+      if (value === "true") includeKonva = true;
+      else if (value === "false") includeKonva = false;
+      else throw new RangeError(`--konva must be true or false, received "${arg}"`);
     } else {
       throw new RangeError(`unknown flag "${arg}"`);
     }
   }
 
-  return { nodeCounts, iterations };
+  return { nodeCounts, iterations, includeKonva };
 }
 
 /**
@@ -198,9 +209,10 @@ async function commandParseModel(flags) {
  *
  * @returns {Promise<number>} Process exit code.
  */
-async function commandGate() {
+async function commandGate(includeKonva) {
   const { checks, skippedSuites, unbudgeted, failed, passed } = await runGate({
     derivedDir: DERIVED_DIR,
+    includeKonva,
   });
 
   for (const suite of skippedSuites) {
@@ -306,7 +318,7 @@ export async function main(argv) {
       return 0;
     }
     case "gate":
-      return commandGate();
+      return commandGate(flags.includeKonva);
     case "command:gate":
       return commandGateOnly();
     case "all": {
@@ -318,7 +330,9 @@ export async function main(argv) {
       await commandMeasure("project", flags);
       const { runRenderLive } = await import("./suites/render-live.mjs");
       await runRenderLive({ derivedDir: DERIVED_DIR, log });
-      return commandGate();
+      // `all` still measures the Konva control suite above, but the gate enforces the default
+      // engine set (Pixi); pass --konva explicitly to gate the Konva control too.
+      return commandGate(flags.includeKonva);
     }
     case undefined:
       log(
